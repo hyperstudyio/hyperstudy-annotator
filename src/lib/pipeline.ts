@@ -516,14 +516,14 @@ export function machineCost(plan: Plan, n: PlanNode): number {
  *  never less than what may be spent. */
 export const upToCent = (usd: number) => Math.ceil(usd * 100 - 1e-9) / 100 || 0;   // never -0
 
-/** The run's spending cap: the graph's (it covers the APIs its steps call), raised by what each step that runs on a
- *  machine that costs money (a cloud GPU) costs at most there. Null when the plan does not say the graph's cap (the
- *  CLI keeps the graph's own). */
-export function spendingCap(plan: Plan, chosen: string[]): number | null {
+/** The run's spending cap: the graph's (it covers the APIs its steps call), or `apiLimit` when the user set their own
+ *  (in Settings, or raised for this run), raised by what each step that runs on a machine that costs money (a cloud GPU) costs at most there. Null
+ *  when the plan does not say the graph's cap (the CLI keeps the graph's own). */
+export function spendingCap(plan: Plan, chosen: string[], apiLimit: number | null = null): number | null {
   if (plan.max_cost_usd == null) return null;
   // cached steps too: a cache can be gone by the time the run starts (the upload gate counts them for the same reason)
   const machines = plan.nodes.filter((n) => chosen.includes(n.id)).reduce((a, n) => a + machineCost(plan, n), 0);
-  return upToCent(plan.max_cost_usd + machines);   // never below a reservation
+  return upToCent((apiLimit ?? plan.max_cost_usd) + machines);   // never below a reservation
 }
 
 /** The places to send: only for steps that run (a place for a node --only leaves out is a CLI error). */

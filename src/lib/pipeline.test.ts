@@ -271,6 +271,9 @@ test('a run\'s spending cap covers the graph\'s APIs and each cloud machine a st
   expect(spendingCap(plan, ['decode'])).toBe(0.5);                            // faces does not run
   expect(spendingCap(planOf(decodeNode(), remoteNode('cloud:cuda', { cached: true })), ['decode', 'faces'])).toBe(0.99);   // its cache may be gone
   expect(spendingCap({ ...plan, max_cost_usd: undefined }, ['decode', 'faces'])).toBeNull();   // the CLI keeps the graph's
+  // the user's own limit for the API steps stands in for the graph's, above it or below
+  expect(spendingCap(plan, ['decode', 'faces'], 28.99)).toBe(29.48);
+  expect(spendingCap(plan, ['decode'], 0.1)).toBe(0.1);
   // an API step's price is its own cost, which the graph's cap limits: it never raises the cap, nor reads as a ceiling
   const captions: PlanNode = { ...decodeNode(), id: 'captions', service: 'Anthropic API', uploads: ['frames'], upload_to: 'Anthropic API', cost_usd: 4,
     estimates: { 'native:cpu': { estimate_s: null, estimate_basis: '', cost_usd: 4, uploads: ['frames'], upload_to: 'Anthropic API' } } };

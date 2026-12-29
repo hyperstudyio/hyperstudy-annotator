@@ -1,7 +1,7 @@
 <script module lang="ts">
   /** A part of Settings another page can send you to (a step's missing key, Extract's "Add a remote server or cloud
    *  GPU", the rail's Update item). */
-  export type SettingsSection = 'models' | 'compute' | 'updates';
+  export type SettingsSection = 'models' | 'compute' | 'updates' | 'spending';
 </script>
 
 <script lang="ts">
@@ -87,8 +87,16 @@
     if (!active || !show) return;
     const s = show;
     untrack(() => {
-      tab = s === 'updates' ? 'app' : s;
-      tick().then(() => { if (s === 'updates') updatesSection?.scrollIntoView({ block: 'start' }); onshown?.(); });
+      tab = s === 'updates' ? 'app' : s === 'spending' ? 'models' : s;
+      tick().then(() => {
+        if (s === 'updates') updatesSection?.scrollIntoView({ block: 'start' });
+        if (s === 'spending') {   // the limit itself, ready to type
+          const at = document.getElementById('api-limit');
+          at?.scrollIntoView({ block: 'start' });
+          at?.querySelector<HTMLElement>('input')?.focus({ preventScroll: true });
+        }
+        onshown?.();
+      });
     });
   });
   const busy = (b: string | null) => onbusy?.(b);
