@@ -16,7 +16,7 @@
   import { openExternal } from '../desktopLinks';
   import type { RunStatus } from './Rail.svelte';
   import { defaultsFor, loadDefaults, withDefaults } from '../stepDefaults';
-  import { loadApiLimit } from '../apiLimit';
+  import { MOST, loadApiLimit } from '../apiLimit';
   import type { SettingsSection } from './Settings.svelte';
   import { upToCent, blockers, canPick, choiceLabel, consentFor, dest, keepChoices, mustTurnOnFirst, placeTick, machineCost, unagreed, defaultFeatures, duration, FULL_GRAPH, foldRun, picked, placeLabel, placeName, placesFor,
     featureOf, featureRows, givesOf, featureState, neededFeature, oncePerModel, stepsOf, tickFeature, untickFeature, withMoves, settingsFor, spendingCap, apiCost, totalEstimate, tooOld, machineTitle, POD, type CliKeys, type RemotePlan, type RemoteRun, type KeyStatus, type CloudStatus, type Host, type Places, type Doctor, type GraphPreset, type PipelineApi, type PipelineMessage, type Plan, type PlanNode, type SetupStatus, type SetupStep, type Settings, type Ticked } from '../pipeline';
@@ -112,7 +112,8 @@
   let keptLimit = $state(loadApiLimit());
   // (a limit changed there is the one meant now: a raise made before it is gone)
   $effect(() => { if (visible) untrack(() => { const now = loadApiLimit(); if (now !== keptLimit) { keptLimit = now; apiLimit = null; } }); });
-  const limit = $derived(apiLimit ?? keptLimit);
+  // (none of it with a pipeline whose plan does not say the graph's cap: it could not be sent one, spendingCap)
+  const limit = $derived(active && active.max_cost_usd == null ? null : apiLimit ?? keptLimit);
   const chosenNow = $derived(JSON.stringify([video, graph, runOn, pick.chosen]));
   $effect(() => { void chosenNow; untrack(() => (apiLimit = null)); });
   $effect(() => {
@@ -692,9 +693,10 @@
       {#if view.status && view.status !== 'succeeded'}<p class="error">The run {view.status}. The step marked failed says why.</p>{/if}
       {#each why as b (b)}<p class="error">{b[0].toUpperCase() + b.slice(1).replace(/\.$/, '')}.</p>{/each}
       {#if over}<p class="error">API steps may cost up to ${upToCent(over.usd).toFixed(2)} for this video; the limit is ${over.limit.toFixed(2)}.
-        <button class="link" onclick={() => (apiLimit = upToCent(over.usd))}>Raise it to ${upToCent(over.usd).toFixed(2)} for this run</button>, or
-        <span style="white-space: nowrap"><button class="link" onclick={() => onsettings?.('spending')}>change the limit in Settings</button>.</span></p>{/if}
-      {#if apiLimit != null && !started && !over && (!runOn || remote?.ok)}<p class="muted">This run's limit for API steps is ${apiLimit.toFixed(2)}.</p>{/if}
+        {#if upToCent(over.usd) > MOST}That is more than a limit can be (${MOST.toLocaleString('en-US')}): choose fewer steps or a shorter video.
+        {:else}<button class="link" onclick={() => (apiLimit = upToCent(over.usd))}>Raise it to ${upToCent(over.usd).toFixed(2)} for this run</button>, or
+        <span style="white-space: nowrap"><button class="link" onclick={() => onsettings?.('spending')}>change the limit in Settings</button>.</span>{/if}</p>{/if}
+      {#if apiLimit != null && limit != null && !started && !over && (!runOn || remote?.ok)}<p class="muted">This run's limit for API steps is ${apiLimit.toFixed(2)}.</p>{/if}
       {#if runOn && !started && keysHeld}<p class="error">{list(keyNeeders)} {keyNeeders.length === 1 ? 'needs' : 'need'} your keys on {runOnTitle}:
         <button class="link" onclick={() => onsettings?.('compute')}>allow it in Settings</button>, or turn {keyNeeders.length === 1 ? 'it' : 'them'} off.</p>{/if}
       {#if runOn && !started && plan && remote?.ok}<p class="muted">{runOnTitle} receives the video and what every step makes{#if remote.pod}, on a GPU

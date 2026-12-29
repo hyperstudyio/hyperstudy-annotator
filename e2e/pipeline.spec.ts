@@ -1481,7 +1481,12 @@ test('a run on RunPod whose API steps are estimated above the limit says so, wit
 
 test('a limit kept in Settings below what the API steps cost holds a run on this Mac too, and a raise goes when the limit changes', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('hyperstudy-annotator:api-limit', '0.1'));
-  const dialog = await planned(page, '/?pipeline-demo');
+  // (a pipeline whose plan does not say the graph's cap is sent none, so there no limit is said either)
+  const old = await planned(page, '/?pipeline-demo');
+  await old.getByRole('checkbox', { name: 'Run Shot captions' }).check();
+  await expect(old.getByRole('button', { name: 'Start run' })).toBeEnabled();
+  await expect(old.getByText(/API steps may cost/)).toHaveCount(0);
+  const dialog = await planned(page, '/?pipeline-demo=remote');
   const start = dialog.getByRole('button', { name: 'Start run' });
   await expect(start).toBeEnabled();                                             // no API step yet: nothing to hold
   await dialog.getByRole('checkbox', { name: 'Run Shot captions' }).check();

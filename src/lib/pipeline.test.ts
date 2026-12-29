@@ -283,6 +283,8 @@ test('a run\'s spending cap covers the graph\'s APIs and each cloud machine a st
   expect(apiCost(planOf(decodeNode(), captions), ['decode'])).toBe(0);
   expect(apiCost(planOf(decodeNode(), { ...captions, cached: true }), ['decode', 'captions'])).toBe(0);
   expect(apiCost(plan, ['decode', 'faces'])).toBe(0);
+  // a pipeline whose plan does not say the graph's cap is sent none, the user's limit included
+  expect(spendingCap({ ...plan, max_cost_usd: undefined }, ['decode'], 2)).toBeNull();
   expect(placeLabel(captions, 'native:cpu', PLACES)).toBe('CPU, no estimate yet');
   // nor does a price for a place on this machine
   const here = decodeNode({ estimates: { 'native:cpu': { estimate_s: null, estimate_basis: '', cost_usd: 2, uploads: [], upload_to: null } } });
