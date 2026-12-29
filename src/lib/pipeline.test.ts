@@ -283,6 +283,8 @@ test('a run\'s spending cap covers the graph\'s APIs and each cloud machine a st
   expect(apiCost(planOf(decodeNode(), captions), ['decode'])).toBe(0);
   expect(apiCost(planOf(decodeNode(), { ...captions, cached: true }), ['decode', 'captions'])).toBe(0);
   expect(apiCost(plan, ['decode', 'faces'])).toBe(0);
+  // a sum of estimates is held to a limit in whole cents: 0.1 + 0.2 is not above 0.30
+  expect(upToCent(apiCost(planOf({ ...captions, cost_usd: 0.1 }, { ...captions, id: 'ocr', cost_usd: 0.2 }), ['captions', 'ocr']))).toBe(0.3);
   // a pipeline whose plan does not say the graph's cap is sent none, the user's limit included
   expect(spendingCap({ ...plan, max_cost_usd: undefined }, ['decode'], 2)).toBeNull();
   expect(placeLabel(captions, 'native:cpu', PLACES)).toBe('CPU, no estimate yet');

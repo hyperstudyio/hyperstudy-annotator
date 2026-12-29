@@ -134,8 +134,9 @@
   // The API steps above their limit, on any machine: a pod's by its own estimate; elsewhere this plan's, against the
   // user's limit when there is one (the pipeline would refuse the run once started, in its own words; the graph's own
   // cap is held by the pipeline as before). Start run waits until it is raised
+  // (held in whole cents, as the raise is made: 0.1 + 0.2 is not above a limit of 0.30)
   const over = $derived(overApi ? { usd: overApi.api_usd, limit: Math.max(overApi.api_cap_usd, 0) }
-    : !started && active && runOn !== POD && limit != null && apiCost(active, pick.chosen) > limit ? { usd: apiCost(active, pick.chosen), limit } : null);
+    : !started && active && runOn !== POD && limit != null && upToCent(apiCost(active, pick.chosen)) > limit ? { usd: apiCost(active, pick.chosen), limit } : null);
   const remoteWhy = $derived(remoteError ? [`could not check ${runOnTitle}: ${remoteError}`]
     : (remote?.problems ?? []).filter((p) => !(keysHeld && /may not hold your keys/.test(p)) && !(over && /max-cost-usd/.test(p))));
   // what blocks a run: the plan's own problems, and a step that would send data off beyond what the user agreed to
