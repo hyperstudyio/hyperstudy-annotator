@@ -1449,6 +1449,10 @@ test('a run on RunPod whose API steps are estimated above the limit says so, wit
   await expect(dialog.getByText('API steps may cost up to $28.99 for this video; the limit is $0.50.')).toBeVisible();
   await expect(dialog.getByText('--max-cost-usd')).toHaveCount(0);
   await expect(start).toBeDisabled();
+  // only RunPod's own plan, while RunPod is chosen: on this Mac nothing is offered to raise
+  await runOn(dialog, 'This Mac').check();
+  await expect(raise).toHaveCount(0);
+  await runOn(dialog, 'RunPod').check();
   await raise.click();
   await expect(dialog.getByText("This run's limit for API steps is $28.99.")).toBeVisible();
   await expect(raise).toHaveCount(0);
@@ -1464,7 +1468,7 @@ test('a run on RunPod whose API steps are estimated above the limit says so, wit
   await expect(limit).toBeFocused();
   await limit.fill('lots');
   await limit.press('Tab');
-  await expect(page.getByText('Not an amount in dollars: the limit is as it was.')).toBeVisible();
+  await expect(page.getByText('Not an amount in dollars, up to $5,000: the limit is as it was.')).toBeVisible();
   await limit.fill('30');
   await limit.press('Tab');
   await expect(limit).toHaveValue('30.00');

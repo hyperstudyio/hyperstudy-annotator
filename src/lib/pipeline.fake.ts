@@ -280,7 +280,7 @@ export function fakePipeline(stepMs = 400, { rejectRun = false, slowStart = fals
       // (podLong: a 45-minute video, whose API steps are estimated from its length, past the graph's cap. The app adds
       // the reservation to the cap it sends and the pipeline takes it off again: what is left for the API steps is `cap`)
       const pod = podLong ? { deadline_s: 36300, linger_s: 1800, hourly_usd: 0.69, reserved_usd: 6.9575, api_usd: 28.9871, api_cap_usd: cap ?? 0.5 }
-        : { deadline_s: 5100, linger_s: 1800, hourly_usd: 0.59, reserved_usd: 0.8358, api_usd: 0.24, api_cap_usd: (cap ?? 0.5) - 0.8358 };
+        : { deadline_s: 5100, linger_s: 1800, hourly_usd: 0.59, reserved_usd: 0.8358, api_usd: 0.24, api_cap_usd: cap ?? 0.5 };
       if (host === POD && podLong && pod.api_cap_usd < pod.api_usd)
         problems.push(`a pod for 605 min is reserved at $6.96 (at most $0.69/h), which leaves $${pod.api_cap_usd.toFixed(2)} of the run's $${(pod.api_cap_usd + 6.96).toFixed(2)} for API steps estimated at $28.99: --max-cost-usd 35.96 or more`);
       const podPlan = host === POD ? { pod } : {};

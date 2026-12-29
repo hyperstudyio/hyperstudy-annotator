@@ -14,7 +14,7 @@
   import { LICENCE_TEXT, downloadSize, modelNote } from '@hyperstudyio/annotator';
   import type { LicenceMode } from '@hyperstudyio/annotator';
   import { loadDefaults, saveDefault } from '../stepDefaults';
-  import { loadApiLimit, parseLimit, saveApiLimit } from '../apiLimit';
+  import { MOST, loadApiLimit, parseLimit, saveApiLimit } from '../apiLimit';
   import { choiceLabel, choiceName, givesOf, keyRows, listed, neededFor, oncePerModel, stepGroups, type CheckResult, type CliKeys, type KeyStatus, type ModelInfo, type ModelsListing, type PipelineApi, type StepInfo } from '../pipeline';
   let { api, keys, cli, models, problem = null, allSteps = null, onkeys, onbusy }: {
     api: PipelineApi; keys: KeyStatus[]; cli: CliKeys | null;
@@ -85,10 +85,10 @@
   let limitProblem = $state<string | null>(null);
   const setLimit = (text: string) => {
     const usd = parseLimit(text);
-    if (usd === undefined) { limitProblem = 'Not an amount in dollars: the limit is as it was.'; return; }
+    if (usd === undefined) { limitProblem = `Not an amount in dollars, up to $${MOST.toLocaleString('en-US')}: the limit is as it was.`; return; }
     const r = saveApiLimit(usd);
     apiLimit = r.limit;
-    limitProblem = r.saved ? null : `Could not keep this limit (${r.problem}): runs use each graph's own.`;
+    limitProblem = r.saved ? null : `Could not keep this limit (${r.problem}): the limit is as it was.`;
   };
   const choose = (s: StepInfo, k: string, v: string) => {
     const r = saveDefault(s.node, k, v);

@@ -125,7 +125,10 @@
   const keyNeeders = $derived(remote ? titlesOf([...new Set(Object.values(remote.keys).flat())].filter((id) => pick.chosen.includes(id))) : []);
   // a pod run whose API steps are estimated above their limit: said here with the way to raise it (the pipeline's own
   // words name a command-line flag)
-  const overApi = $derived(!started && remote?.pod && remote.pod.api_usd > remote.pod.api_cap_usd ? remote.pod : null);
+  // (only of the pod's own plan while RunPod is what is chosen: a plan that comes back late, after another machine
+  // was chosen, raises nothing)
+  const overApi = $derived(!started && runOn === POD && remote?.host === POD && !remote.ok && remote.pod
+    && remote.pod.api_usd > remote.pod.api_cap_usd ? remote.pod : null);
   const remoteWhy = $derived(remoteError ? [`could not check ${runOnTitle}: ${remoteError}`]
     : (remote?.problems ?? []).filter((p) => !(keysHeld && /may not hold your keys/.test(p)) && !(overApi && /for API steps estimated at/.test(p))));
   // what blocks a run: the plan's own problems, and a step that would send data off beyond what the user agreed to
