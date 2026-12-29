@@ -1479,6 +1479,26 @@ test('a run on RunPod whose API steps are estimated above the limit says so, wit
   expect((await page.evaluate(() => (window as unknown as { __pipelineRuns: { maxCostUsd: number; host: string }[] }).__pipelineRuns)).at(-1)).toMatchObject({ maxCostUsd: 30, host: 'runpod' });
 });
 
+test('a limit kept in Settings below what the API steps cost holds a run on this Mac too, and a raise goes when the limit changes', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('hyperstudy-annotator:api-limit', '0.1'));
+  const dialog = await planned(page, '/?pipeline-demo');
+  const start = dialog.getByRole('button', { name: 'Start run' });
+  await expect(start).toBeEnabled();                                             // no API step yet: nothing to hold
+  await dialog.getByRole('checkbox', { name: 'Run Shot captions' }).check();
+  const over = dialog.getByText(/^API steps may cost up to \$\d+\.\d\d for this video; the limit is \$0\.10\./);
+  await expect(over).toBeVisible();
+  await expect(start).toBeDisabled();
+  await dialog.getByRole('button', { name: /^Raise it to \$\d+\.\d\d for this run$/ }).click();
+  await expect(over).toHaveCount(0);
+  await expect(start).toBeEnabled();
+  // the limit changed in Settings is the one meant now: the raise made before it is gone
+  await page.evaluate(() => localStorage.setItem('hyperstudy-annotator:api-limit', '0.05'));
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await toExtract(page);
+  await expect(dialog.getByText(/the limit is \$0\.05\./)).toBeVisible();
+  await expect(start).toBeDisabled();
+});
+
 test('a run on RunPod says what its pod reserves, needs its yes for your keys, and says the pod was deleted', async ({ page }) => {
   const dialog = await planned(page, '/?pipeline-demo=pod');
   await runOn(dialog, 'RunPod').check();

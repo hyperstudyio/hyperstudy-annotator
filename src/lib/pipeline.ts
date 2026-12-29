@@ -512,6 +512,12 @@ export function machineCost(plan: Plan, n: PlanNode): number {
   return n.place && !n.service && plan.places?.[n.place]?.remote ? n.estimates?.[n.place]?.cost_usd ?? 0 : 0;
 }
 
+/** What the plan's API steps that will run cost (a step served from the cache calls nothing), as the plan estimates
+ *  them: what the run's cap for them is held against before it starts. */
+export function apiCost(plan: Plan, chosen: string[]): number {
+  return plan.nodes.filter((n) => chosen.includes(n.id) && n.service && !n.cached).reduce((a, n) => a + n.cost_usd, 0);
+}
+
 /** An amount said as at most: up to the cent, never below it (as Rust's pod_cap raises the cap), so what is shown is
  *  never less than what may be spent. */
 export const upToCent = (usd: number) => Math.ceil(usd * 100 - 1e-9) / 100 || 0;   // never -0

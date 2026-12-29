@@ -305,7 +305,9 @@ Checked:
   run estimates its API steps from the video's length before it starts, which a long video takes past that cap: the
   footer then says the estimate and the limit in the app's words (the pipeline's name a command-line flag), with a
   raise to the estimate for this run alone (gone when the video, graph, machine or steps change; offered only of the
-  pod's own plan while RunPod is chosen) and a link to the limit in Settings. The page sends the
+  pod's own plan while RunPod is chosen) and a link to the limit in Settings. On this Mac or a lab server the same is said of the plan's own API steps
+  (`apiCost`) against the user's limit, and Start run waits (the pipeline would refuse the run once started, in its
+  own words); a limit changed in Settings ends a raise made before it. The page sends the
   reservation it showed, and a start whose fresh dry run reserves more (a GPU's price rose) is refused, to plan again.
   Its keys need RunPod's own yes in Settings (`cloud keys runpod on`). Followed to its end, the run is fetched into this
   machine's store and its pod deleted by the CLI, then exported here for the library; one nobody followed is fetched

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { blockers, canPick, choiceLabel, consentFor, dest, keepChoices, mustTurnOnFirst, placeTick, sends, spendingCap, tick, unagreed, defaultFeatures, duration, foldRun, picked, placeLabel, placeName, placesFor, schedule, settingsFor, runnable, totalEstimate, keyRows, keysSent, keysText, featureOf, featureRows, neededFeature, untickFeature, withMoves, featureState, oncePerModel, ofGraph, upToCent, stepGroups, stepsOf, tickFeature, givesOf, listed, neededFor, type ModelInfo, type NodeState, type Plan, type PlanNode, type PipelineMessage, type Setting, type StepInfo, type Ticked } from './pipeline';
+import { apiCost, blockers, canPick, choiceLabel, consentFor, dest, keepChoices, mustTurnOnFirst, placeTick, sends, spendingCap, tick, unagreed, defaultFeatures, duration, foldRun, picked, placeLabel, placeName, placesFor, schedule, settingsFor, runnable, totalEstimate, keyRows, keysSent, keysText, featureOf, featureRows, neededFeature, untickFeature, withMoves, featureState, oncePerModel, ofGraph, upToCent, stepGroups, stepsOf, tickFeature, givesOf, listed, neededFor, type ModelInfo, type NodeState, type Plan, type PlanNode, type PipelineMessage, type Setting, type StepInfo, type Ticked } from './pipeline';
 
 const ev = (node: string | null, kind: string, message = ''): PipelineMessage => ({ v: 1, type: 'event', run: 'r1', node, kind, message, at: '' });
 
@@ -278,6 +278,11 @@ test('a run\'s spending cap covers the graph\'s APIs and each cloud machine a st
   const captions: PlanNode = { ...decodeNode(), id: 'captions', service: 'Anthropic API', uploads: ['frames'], upload_to: 'Anthropic API', cost_usd: 4,
     estimates: { 'native:cpu': { estimate_s: null, estimate_basis: '', cost_usd: 4, uploads: ['frames'], upload_to: 'Anthropic API' } } };
   expect(spendingCap(planOf(decodeNode(), captions), ['decode', 'captions'])).toBe(0.5);
+  // what the API steps that will run cost: not a machine's price, a step left out, or one served from the cache
+  expect(apiCost(planOf(decodeNode(), captions), ['decode', 'captions'])).toBe(4);
+  expect(apiCost(planOf(decodeNode(), captions), ['decode'])).toBe(0);
+  expect(apiCost(planOf(decodeNode(), { ...captions, cached: true }), ['decode', 'captions'])).toBe(0);
+  expect(apiCost(plan, ['decode', 'faces'])).toBe(0);
   expect(placeLabel(captions, 'native:cpu', PLACES)).toBe('CPU, no estimate yet');
   // nor does a price for a place on this machine
   const here = decodeNode({ estimates: { 'native:cpu': { estimate_s: null, estimate_basis: '', cost_usd: 2, uploads: [], upload_to: null } } });
