@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { blockers, canPick, choiceLabel, consentFor, dest, keepChoices, mustTurnOnFirst, placeTick, sends, spendingCap, tick, unagreed, defaultFeatures, duration, foldRun, picked, placeLabel, placeName, placesFor, schedule, settingsFor, runnable, totalEstimate, keyRows, keysSent, keysText, featureOf, featureRows, neededFeature, untickFeature, withMoves, featureState, oncePerModel, ofGraph, upToCent, stepGroups, stepsOf, tickFeature, givesOf, listed, neededFor, type ModelInfo, type NodeState, type Plan, type PlanNode, type PipelineMessage, type Setting, type StepInfo, type Ticked } from './pipeline';
+import { apiCost, blockers, canPick, choiceLabel, consentFor, dest, keepChoices, mustTurnOnFirst, placeTick, sends, spendingCap, tick, unagreed, defaultFeatures, duration, foldRun, picked, placeLabel, placeName, placesFor, schedule, settingsFor, runnable, totalEstimate, keyRows, keysSent, keysText, featureOf, featureRows, neededFeature, untickFeature, withMoves, featureState, oncePerModel, ofGraph, upToCent, stepGroups, stepsOf, tickFeature, givesOf, listed, neededFor, type ModelInfo, type NodeState, type Plan, type PlanNode, type PipelineMessage, type Setting, type StepInfo, type Ticked } from './pipeline';
 
 const ev = (node: string | null, kind: string, message = ''): PipelineMessage => ({ v: 1, type: 'event', run: 'r1', node, kind, message, at: '' });
 
@@ -271,10 +271,22 @@ test('a run\'s spending cap covers the graph\'s APIs and each cloud machine a st
   expect(spendingCap(plan, ['decode'])).toBe(0.5);                            // faces does not run
   expect(spendingCap(planOf(decodeNode(), remoteNode('cloud:cuda', { cached: true })), ['decode', 'faces'])).toBe(0.99);   // its cache may be gone
   expect(spendingCap({ ...plan, max_cost_usd: undefined }, ['decode', 'faces'])).toBeNull();   // the CLI keeps the graph's
+  // the user's own limit for the API steps stands in for the graph's, above it or below
+  expect(spendingCap(plan, ['decode', 'faces'], 28.99)).toBe(29.48);
+  expect(spendingCap(plan, ['decode'], 0.1)).toBe(0.1);
   // an API step's price is its own cost, which the graph's cap limits: it never raises the cap, nor reads as a ceiling
   const captions: PlanNode = { ...decodeNode(), id: 'captions', service: 'Anthropic API', uploads: ['frames'], upload_to: 'Anthropic API', cost_usd: 4,
     estimates: { 'native:cpu': { estimate_s: null, estimate_basis: '', cost_usd: 4, uploads: ['frames'], upload_to: 'Anthropic API' } } };
   expect(spendingCap(planOf(decodeNode(), captions), ['decode', 'captions'])).toBe(0.5);
+  // what the API steps that will run cost: not a machine's price, a step left out, or one served from the cache
+  expect(apiCost(planOf(decodeNode(), captions), ['decode', 'captions'])).toBe(4);
+  expect(apiCost(planOf(decodeNode(), captions), ['decode'])).toBe(0);
+  expect(apiCost(planOf(decodeNode(), { ...captions, cached: true }), ['decode', 'captions'])).toBe(0);
+  expect(apiCost(plan, ['decode', 'faces'])).toBe(0);
+  // a sum of estimates is held to a limit in whole cents: 0.1 + 0.2 is not above 0.30
+  expect(upToCent(apiCost(planOf({ ...captions, cost_usd: 0.1 }, { ...captions, id: 'ocr', cost_usd: 0.2 }), ['captions', 'ocr']))).toBe(0.3);
+  // a pipeline whose plan does not say the graph's cap is sent none, the user's limit included
+  expect(spendingCap({ ...plan, max_cost_usd: undefined }, ['decode'], 2)).toBeNull();
   expect(placeLabel(captions, 'native:cpu', PLACES)).toBe('CPU, no estimate yet');
   // nor does a price for a place on this machine
   const here = decodeNode({ estimates: { 'native:cpu': { estimate_s: null, estimate_basis: '', cost_usd: 2, uploads: [], upload_to: null } } });

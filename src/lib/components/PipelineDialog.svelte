@@ -16,9 +16,10 @@
   import { openExternal } from '../desktopLinks';
   import type { RunStatus } from './Rail.svelte';
   import { defaultsFor, loadDefaults, withDefaults } from '../stepDefaults';
+  import { MOST, loadApiLimit } from '../apiLimit';
   import type { SettingsSection } from './Settings.svelte';
   import { upToCent, blockers, canPick, choiceLabel, consentFor, dest, keepChoices, mustTurnOnFirst, placeTick, machineCost, unagreed, defaultFeatures, duration, FULL_GRAPH, foldRun, picked, placeLabel, placeName, placesFor,
-    featureOf, featureRows, givesOf, featureState, neededFeature, oncePerModel, stepsOf, tickFeature, untickFeature, withMoves, settingsFor, spendingCap, totalEstimate, tooOld, machineTitle, POD, type CliKeys, type RemotePlan, type RemoteRun, type KeyStatus, type CloudStatus, type Host, type Places, type Doctor, type GraphPreset, type PipelineApi, type PipelineMessage, type Plan, type PlanNode, type SetupStatus, type SetupStep, type Settings, type Ticked } from '../pipeline';
+    featureOf, featureRows, givesOf, featureState, neededFeature, oncePerModel, stepsOf, tickFeature, untickFeature, withMoves, settingsFor, spendingCap, apiCost, totalEstimate, tooOld, machineTitle, POD, type CliKeys, type RemotePlan, type RemoteRun, type KeyStatus, type CloudStatus, type Host, type Places, type Doctor, type GraphPreset, type PipelineApi, type PipelineMessage, type Plan, type PlanNode, type SetupStatus, type SetupStep, type Settings, type Ticked } from '../pipeline';
 
   let { api, visible = true, configBusy = null, onsettings, onnew, onopen, onstatus }: {
     api: PipelineApi;
@@ -103,8 +104,20 @@
   // run. A run whose steps need keys the server may not hold says so with the way to allow it (keysHeld); the rest of
   // its reasons as the pipeline gives them (the local plan's are this Mac's, and do not apply)
   const newestRemote = latestOnly();
+  // This run's limit for its API steps, when the user raised it above the graph's: a pod run's are estimated from the
+  // video's length before there are shots or utterances to count, which a long video takes past the graph's. Theirs for
+  // what is chosen now: another video, graph, machine or set of steps starts from the graph's again
+  let apiLimit = $state<number | null>(null);
+  // the limit kept in Settings > Models (null: the graph's own), read again each time this page comes back on screen
+  let keptLimit = $state(loadApiLimit());
+  // (a limit changed there is the one meant now: a raise made before it is gone)
+  $effect(() => { if (visible) untrack(() => { const now = loadApiLimit(); if (now !== keptLimit) { keptLimit = now; apiLimit = null; } }); });
+  // (none of it with a pipeline whose plan does not say the graph's cap: it could not be sent one, spendingCap)
+  const limit = $derived(active && active.max_cost_usd == null ? null : apiLimit ?? keptLimit);
+  const chosenNow = $derived(JSON.stringify([video, graph, runOn, pick.chosen]));
+  $effect(() => { void chosenNow; untrack(() => (apiLimit = null)); });
   $effect(() => {
-    const host = runOn, g = graph, v = video, only = pick.only, cap = active ? spendingCap(active, pick.chosen) : null;
+    const host = runOn, g = graph, v = video, only = pick.only, cap = active ? spendingCap(active, pick.chosen, limit) : null;
     const set = settingsFor(withDefaults(fromDefaults, settings), pick.chosen);
     remote = null; remoteError = null;
     if (!host || !g || !v || !plan || started || planning) return;
@@ -112,14 +125,26 @@
   });
   const keysHeld = $derived(!!remote && !remote.keys_allowed && Object.keys(remote.keys).length > 0);
   const keyNeeders = $derived(remote ? titlesOf([...new Set(Object.values(remote.keys).flat())].filter((id) => pick.chosen.includes(id))) : []);
+  // a pod run whose API steps are estimated above their limit: said here with the way to raise it (the pipeline's own
+  // words name a command-line flag)
+  // (only of the pod's own plan while RunPod is what is chosen: a plan that comes back late, after another machine
+  // was chosen, raises nothing)
+  const overApi = $derived(!started && runOn === POD && remote?.host === POD && !remote.ok && remote.pod
+    && remote.pod.api_usd > remote.pod.api_cap_usd ? remote.pod : null);
+  // The API steps above their limit, on any machine: a pod's by its own estimate; elsewhere this plan's, against the
+  // user's limit when there is one (the pipeline would refuse the run once started, in its own words; the graph's own
+  // cap is held by the pipeline as before). Start run waits until it is raised
+  // (held in whole cents, as the raise is made: 0.1 + 0.2 is not above a limit of 0.30)
+  const over = $derived(overApi ? { usd: overApi.api_usd, limit: Math.max(overApi.api_cap_usd, 0) }
+    : !started && active && runOn !== POD && limit != null && upToCent(apiCost(active, pick.chosen)) > limit ? { usd: apiCost(active, pick.chosen), limit } : null);
   const remoteWhy = $derived(remoteError ? [`could not check ${runOnTitle}: ${remoteError}`]
-    : (remote?.problems ?? []).filter((p) => !(keysHeld && /may not hold your keys/.test(p))));
+    : (remote?.problems ?? []).filter((p) => !(keysHeld && /may not hold your keys/.test(p)) && !(over && /max-cost-usd/.test(p))));
   // what blocks a run: the plan's own problems, and a step that would send data off beyond what the user agreed to
   const why = $derived(active && !started ? runOn ? remoteWhy : [...blockers(active), ...(canPick(active) ? titlesOf(unagreed(active, ticked)).map((t) =>
     `${t} would send data off this machine that it was not turned on to send: turn it on yourself`) : [])] : []);
   // Start run is held for exactly the reasons the footer gives (and while there is nothing yet to run)
   const settingUp = $derived(setup?.state === 'installing' || setup?.state === 'running');   // Start run waits for it
-  const canRun = $derived(!!active && active.nodes.length > 0 && !!graph && !!video && !why.length && !started && !planning && !stale && !configBusy && !settingUp
+  const canRun = $derived(!!active && active.nodes.length > 0 && !!graph && !!video && !why.length && !started && !planning && !stale && !configBusy && !settingUp && !over
     && (!runOn || (!!remote?.ok && !keysHeld)));
   // when each step started (its latest attempt) and finished, by the clock here
   const ran = $derived.by(() => {
@@ -352,7 +377,7 @@
   const run = () => step('Starting…', async () => {
     started = true; msgs = []; arrived = []; now = Date.now();
     const on = (m: PipelineMessage) => { arrived = [...arrived, Date.now()]; msgs = [...msgs, m]; };
-    const set = settingsFor(withDefaults(fromDefaults, settings), pick.chosen), cap = spendingCap(active!, pick.chosen);
+    const set = settingsFor(withDefaults(fromDefaults, settings), pick.chosen), cap = spendingCap(active!, pick.chosen, limit);
     try {
       stop = runOn ? await api.remoteRun(graph!, video!, runOn, remote!.uploads, consentFor(active!, ticked), pick.only, set, cap, runOn === POD ? remote!.pod?.reserved_usd ?? null : null, on)
         : await api.run(graph!, video!, consentFor(active!, ticked), placesFor(places, pick.chosen), pick.only, set, cap, on);
@@ -668,6 +693,11 @@
       {#each view.problems as p (p)}<p class="error">{p}</p>{/each}
       {#if view.status && view.status !== 'succeeded'}<p class="error">The run {view.status}. The step marked failed says why.</p>{/if}
       {#each why as b (b)}<p class="error">{b[0].toUpperCase() + b.slice(1).replace(/\.$/, '')}.</p>{/each}
+      {#if over}<p class="error">API steps may cost up to ${upToCent(over.usd).toFixed(2)} for this video; the limit is ${over.limit.toFixed(2)}.
+        {#if upToCent(over.usd) > MOST}That is more than a limit can be (${MOST.toLocaleString('en-US')}): choose fewer steps or a shorter video.
+        {:else}<button class="link" onclick={() => (apiLimit = upToCent(over.usd))}>Raise it to ${upToCent(over.usd).toFixed(2)} for this run</button>, or
+        <span style="white-space: nowrap"><button class="link" onclick={() => onsettings?.('spending')}>change the limit in Settings</button>.</span>{/if}</p>{/if}
+      {#if apiLimit != null && limit != null && !started && !over && (!runOn || remote?.ok)}<p class="muted">This run's limit for API steps is ${apiLimit.toFixed(2)}.</p>{/if}
       {#if runOn && !started && keysHeld}<p class="error">{list(keyNeeders)} {keyNeeders.length === 1 ? 'needs' : 'need'} your keys on {runOnTitle}:
         <button class="link" onclick={() => onsettings?.('compute')}>allow it in Settings</button>, or turn {keyNeeders.length === 1 ? 'it' : 'them'} off.</p>{/if}
       {#if runOn && !started && plan && remote?.ok}<p class="muted">{runOnTitle} receives the video and what every step makes{#if remote.pod}, on a GPU

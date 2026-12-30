@@ -46,7 +46,8 @@ dialogs by hand, is still open).
   steps (`graph validate`'s `uses`, perception 0.1.6: the pipeline also registers steps only other graphs run, such as
   the captions the full graph replaced; with a full graph Extract plans nothing else; before 0.1.6, or without a full
   graph, every step; if asking fails, every step with why) with its models (linked), where it runs, a licence that limits use, the choices it offers as defaults (the captions model and
-  effort: kept per user by step ref, applied by Extract where a run has not chosen otherwise, stepDefaults.ts), and what
+  effort: kept per user by step ref, applied by Extract where a run has not chosen otherwise, stepDefaults.ts), the most a run's API steps may cost (API
+  spending: kept per user, in place of each graph's own cap, above it or below, apiLimit.ts), and what
   it needs: its provider's key, or access to a gated model and the Hugging Face key. A key no step uses is listed apart
   so it can be removed. Every key, cloud provider and server has a Test (`perception keys check`, `cloud check`,
   `hosts check`; perception #3), and a cloud provider has one Remove, which takes its key. A provider set up with a key
@@ -279,7 +280,8 @@ Checked:
   while the place does (for a step held on for another feature too), and `upload_gate` holds a fresh plan to it per
   node, kind and destination (`upload_to`; a step on another machine always sends its inputs, even holding none of the
   kinds, so `--allow-uploads` is passed whenever anything was agreed). The run's cap is the graph's (it covers the
-  APIs) raised by each cloud machine's price (`spendingCap`, sent as `--max-cost-usd`).
+  APIs), or the user's own limit for the API steps when one is kept in Settings > Models (apiLimit.ts: it stands in
+  for the graph's, above it or below), raised by each cloud machine's price (`spendingCap`, sent as `--max-cost-usd`).
 
 - **Machines** (with perception #15, #16): set in Settings > Machines: remote servers (add, check, clear the cache on
   and remove them: `perception hosts`, reached with the user's own SSH keys) and cloud GPU providers (RunPod with its
@@ -299,7 +301,13 @@ Checked:
 - **Run on RunPod** (perception #53, 0.1.4): a whole run on a pod made for it (`remote run runpod`), beside the lab
   servers in Run on once RunPod is set up and its Test passes. The footer says what the pod reserves (its hourly price
   for its whole deadline, from the video's length); the run's cap is raised by it in Rust (`with_pod_reserve`, from a
-  dry run), as a cloud GPU's for one step raises it, so the API steps keep the graph's cap. The page sends the
+  dry run), as a cloud GPU's for one step raises it, so the API steps keep their cap: the graph's, or the user's limit. A pod
+  run estimates its API steps from the video's length before it starts, which a long video takes past that cap: the
+  footer then says the estimate and the limit in the app's words (the pipeline's name a command-line flag), with a
+  raise to the estimate for this run alone (gone when the video, graph, machine or steps change; offered only of the
+  pod's own plan while RunPod is chosen) and a link to the limit in Settings. On this Mac or a lab server the same is said of the plan's own API steps
+  (`apiCost`) against the user's limit, and Start run waits (the pipeline would refuse the run once started, in its
+  own words); a limit changed in Settings ends a raise made before it. The page sends the
   reservation it showed, and a start whose fresh dry run reserves more (a GPU's price rose) is refused, to plan again.
   Its keys need RunPod's own yes in Settings (`cloud keys runpod on`). Followed to its end, the run is fetched into this
   machine's store and its pod deleted by the CLI, then exported here for the library; one nobody followed is fetched

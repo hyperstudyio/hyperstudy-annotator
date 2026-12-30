@@ -184,7 +184,7 @@ function hfCheck(token: string | undefined): CheckResult {
     models: models.map((m) => ({ ...m, access: pending && m.id.includes('dinov3') ? 'not-granted' as const : 'granted' as const, reason: null })) };
 }
 
-export function fakePipeline(stepMs = 400, { rejectRun = false, slowStart = false, noNeeds = false, oldCli = false, twoPlaces: twoPlaces_ = false, summary = false, remote: remote_ = false, machinesError = false, noCloud = false, keysError = false, missingKey = false, gated = false, hf = 'none' as 'none' | 'granted' | 'pending' | 'refused' | 'file' | 'old', hfStored = false, oldChecks = false, runpodKeyGone = false, objects = false, noPartOf = false, labRuns = false, pod = false, setup = 'done' as 'done' | 'installing' | 'install-failed' | 'running' | 'failed', setupMs = 1500 } = {},
+export function fakePipeline(stepMs = 400, { rejectRun = false, slowStart = false, noNeeds = false, oldCli = false, twoPlaces: twoPlaces_ = false, summary = false, remote: remote_ = false, machinesError = false, noCloud = false, keysError = false, missingKey = false, gated = false, hf = 'none' as 'none' | 'granted' | 'pending' | 'refused' | 'file' | 'old', hfStored = false, oldChecks = false, runpodKeyGone = false, objects = false, noPartOf = false, labRuns = false, pod = false, podLong = false, setup = 'done' as 'done' | 'installing' | 'install-failed' | 'running' | 'failed', setupMs = 1500 } = {},
                              runs: { allow: unknown; places: unknown; maxCostUsd: number | null; settings?: unknown; only?: string[] | null; host?: string; agreed?: string[] }[] = [],
                              added: { name: string; dest: string; overrides?: SshOverrides }[] = []): PipelineApi {
   const step = (node: string, what: string, ok = true, message = ''): SetupStep => ({ node, what, ok, seconds: 2, message });
@@ -277,7 +277,13 @@ export function fakePipeline(stepMs = 400, { rejectRun = false, slowStart = fals
       for (const id of chosen) if (DECLARES[id]) (keys[DECLARES[id]] ??= []).push(id);
       const problems = Object.keys(keys).length && !h.keys ? [`${Object.values(keys).flat().join(', ')} need ${Object.keys(keys).join(', ')}, and ${host} may not hold your keys for its runs: \`perception hosts keys ${host} on\` lets it (or leave those steps out with --only)`] : [];
       // a pod for the 2-minute clip: 85 min reserved at up to $0.59/h, which the app adds to the run's cap
-      const podPlan = host === POD ? { pod: { deadline_s: 5100, linger_s: 1800, hourly_usd: 0.59, reserved_usd: 0.8358, api_usd: 0.24, api_cap_usd: (cap ?? 0.5) - 0.8358 } } : {};
+      // (podLong: a 45-minute video, whose API steps are estimated from its length, past the graph's cap. The app adds
+      // the reservation to the cap it sends and the pipeline takes it off again: what is left for the API steps is `cap`)
+      const pod = podLong ? { deadline_s: 36300, linger_s: 1800, hourly_usd: 0.69, reserved_usd: 6.9575, api_usd: 28.9871, api_cap_usd: cap ?? 0.5 }
+        : { deadline_s: 5100, linger_s: 1800, hourly_usd: 0.59, reserved_usd: 0.8358, api_usd: 0.24, api_cap_usd: cap ?? 0.5 };
+      if (host === POD && podLong && pod.api_cap_usd < pod.api_usd)
+        problems.push(`a pod for 605 min is reserved at $6.96 (at most $0.69/h), which leaves $${pod.api_cap_usd.toFixed(2)} of the run's $${(pod.api_cap_usd + 6.96).toFixed(2)} for API steps estimated at $28.99: --max-cost-usd 35.96 or more`);
+      const podPlan = host === POD ? { pod } : {};
       return { host, ok: !problems.length, problems, uploads: ['video', 'audio', 'frames', 'faces', 'transcript'], upload_to: `${host} (SSH)`, keys, keys_allowed: !!h.keys, ...podPlan };
     },
     async remoteRun(_graph, _video, host, agreed, allow, only, settings, maxCostUsd, _podReservedUsd, on) {

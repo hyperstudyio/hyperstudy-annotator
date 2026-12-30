@@ -14,6 +14,7 @@
   import { LICENCE_TEXT, downloadSize, modelNote } from '@hyperstudyio/annotator';
   import type { LicenceMode } from '@hyperstudyio/annotator';
   import { loadDefaults, saveDefault } from '../stepDefaults';
+  import { MOST, loadApiLimit, parseLimit, saveApiLimit } from '../apiLimit';
   import { choiceLabel, choiceName, givesOf, keyRows, listed, neededFor, oncePerModel, stepGroups, type CheckResult, type CliKeys, type KeyStatus, type ModelInfo, type ModelsListing, type PipelineApi, type StepInfo } from '../pipeline';
   let { api, keys, cli, models, problem = null, allSteps = null, onkeys, onbusy }: {
     api: PipelineApi; keys: KeyStatus[]; cli: CliKeys | null;
@@ -79,6 +80,16 @@
     return (kept !== undefined && choices.includes(kept) ? kept : fallback) ?? '';
   };
   let unsaved = $state<string | null>(null);
+  // the most a run's API steps may cost (apiLimit.ts): kept as typed once it is an amount, or none when cleared
+  let apiLimit = $state(loadApiLimit());
+  let limitProblem = $state<string | null>(null);
+  const setLimit = (text: string) => {
+    const usd = parseLimit(text);
+    if (usd === undefined) { limitProblem = `Not an amount in dollars, up to $${MOST.toLocaleString('en-US')}: the limit is as it was.`; return; }
+    const r = saveApiLimit(usd);
+    apiLimit = r.limit;
+    limitProblem = r.saved ? null : `Could not keep this limit (${r.problem}): the limit is as it was.`;
+  };
   const choose = (s: StepInfo, k: string, v: string) => {
     const r = saveDefault(s.node, k, v);
     defaults = r.defaults;
@@ -107,6 +118,14 @@
     <ul class="set-rows"><KeyRow {api} k={anthropic} elsewhere={anthropic.elsewhere} label="Anthropic key" onchange={onkeys} {onbusy} /></ul>
   </section>
 {/if}
+<section class="set-part" id="api-limit" aria-labelledby="spending-heading">
+  <div class="set-head"><h2 id="spending-heading">API spending</h2></div>
+  <label class="choice limit">API limit per run
+    <span class="usd">$<input type="text" inputmode="decimal" size="7" placeholder="graph's own" value={apiLimit == null ? '' : apiLimit.toFixed(2)}
+      onchange={(e) => setLimit(e.currentTarget.value)} /></span></label>
+  {#if limitProblem}<p class="error">{limitProblem}</p>{/if}
+  <p class="muted">The most the steps that call an API may cost in one run, whichever provider. A cloud GPU's time is not counted. Empty: each graph's own.</p>
+</section>
 <section class="set-part" aria-labelledby="models-heading">
   <div class="set-head"><h2 id="models-heading">The steps' models</h2></div>
   <p class="muted">What each step runs, and what it needs from you. The choices here are the defaults; Extract can change them for one run.</p>
@@ -180,6 +199,8 @@
   .licence { font-size: 12px; color: var(--color-caution); }
   .choices { display: flex; flex-wrap: wrap; gap: 8px 16px; }
   .choice { display: inline-flex; gap: 8px; align-items: center; color: var(--color-text-secondary); font-size: 13px; }
+  .limit { justify-self: start; }
+  .usd { display: inline-flex; gap: 4px; align-items: center; color: var(--color-text-primary, inherit); }
   .keys > :global(li) { padding: 4px 0 0; border: 0; }
   .keys :global(.key) { grid-template-columns: 7rem minmax(0, 1fr) auto; }
   .gated { font-size: 12px; color: var(--color-caution); justify-self: start; text-align: left; }

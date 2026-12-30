@@ -512,18 +512,27 @@ export function machineCost(plan: Plan, n: PlanNode): number {
   return n.place && !n.service && plan.places?.[n.place]?.remote ? n.estimates?.[n.place]?.cost_usd ?? 0 : 0;
 }
 
+/** What the plan's API steps that will run cost, as the plan estimates them: what the run's cap for them is held
+ *  against before it starts. Not a step served from the cache, which calls nothing (unlike spendingCap's machines,
+ *  counted cached or not: that only makes room, where this holds a run back, and a run of what is already made
+ *  should start; should the cache be gone by then, the pipeline still holds the run to the cap). */
+export function apiCost(plan: Plan, chosen: string[]): number {
+  return plan.nodes.filter((n) => chosen.includes(n.id) && n.service && !n.cached).reduce((a, n) => a + n.cost_usd, 0);
+}
+
 /** An amount said as at most: up to the cent, never below it (as Rust's pod_cap raises the cap), so what is shown is
  *  never less than what may be spent. */
 export const upToCent = (usd: number) => Math.ceil(usd * 100 - 1e-9) / 100 || 0;   // never -0
 
-/** The run's spending cap: the graph's (it covers the APIs its steps call), raised by what each step that runs on a
- *  machine that costs money (a cloud GPU) costs at most there. Null when the plan does not say the graph's cap (the
- *  CLI keeps the graph's own). */
-export function spendingCap(plan: Plan, chosen: string[]): number | null {
+/** The run's spending cap: the graph's (it covers the APIs its steps call), or `apiLimit` when the user set their own
+ *  (in Settings, or raised for this run), raised by what each step that runs on a machine that costs money (a cloud GPU) costs at most there. Null
+ *  when the plan does not say the graph's cap (a pipeline from before it did: it keeps the graph's own, and the
+ *  page takes the user's limit as none, so nothing says a limit that is not held). */
+export function spendingCap(plan: Plan, chosen: string[], apiLimit: number | null = null): number | null {
   if (plan.max_cost_usd == null) return null;
   // cached steps too: a cache can be gone by the time the run starts (the upload gate counts them for the same reason)
   const machines = plan.nodes.filter((n) => chosen.includes(n.id)).reduce((a, n) => a + machineCost(plan, n), 0);
-  return upToCent(plan.max_cost_usd + machines);   // never below a reservation
+  return upToCent((apiLimit ?? plan.max_cost_usd) + machines);   // never below a reservation
 }
 
 /** The places to send: only for steps that run (a place for a node --only leaves out is a CLI error). */

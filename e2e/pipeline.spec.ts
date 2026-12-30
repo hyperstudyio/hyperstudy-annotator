@@ -1440,6 +1440,70 @@ test('RunPod whose key fails its Test is not offered, for a step or a whole run'
 
 // --- Run on: a whole run on a RunPod pod made for it (perception remote run runpod) ----------------------------------
 
+test('a run on RunPod whose API steps are estimated above the limit says so, with the ways to raise it', async ({ page }) => {
+  const dialog = await planned(page, '/?pipeline-demo=pod-long');
+  await runOn(dialog, 'RunPod').check();
+  const start = dialog.getByRole('button', { name: 'Start run on RunPod' });
+  const raise = dialog.getByRole('button', { name: 'Raise it to $28.99 for this run' });
+  // in the app's words, not the pipeline's (which name a command-line flag)
+  await expect(dialog.getByText('API steps may cost up to $28.99 for this video; the limit is $0.50.')).toBeVisible();
+  await expect(dialog.getByText('--max-cost-usd')).toHaveCount(0);
+  await expect(start).toBeDisabled();
+  // only RunPod's own plan, while RunPod is chosen: on this Mac nothing is offered to raise
+  await runOn(dialog, 'This Mac').check();
+  await expect(raise).toHaveCount(0);
+  await runOn(dialog, 'RunPod').check();
+  await raise.click();
+  await expect(dialog.getByText("This run's limit for API steps is $28.99.")).toBeVisible();
+  await expect(raise).toHaveCount(0);
+  await expect(start).toBeEnabled();
+  // raised for this choice only: another machine starts from the limit again
+  await runOn(dialog, 'This Mac').check();
+  await runOn(dialog, 'RunPod').check();
+  await expect(raise).toBeVisible();
+  await expect(start).toBeDisabled();
+  // or the limit itself, kept in Settings for every run
+  await dialog.getByRole('button', { name: 'change the limit in Settings' }).click();
+  const limit = page.getByRole('region', { name: 'Settings' }).getByRole('textbox', { name: 'API limit per run' });
+  await expect(limit).toBeFocused();
+  await limit.fill('lots');
+  await limit.press('Tab');
+  await expect(page.getByText('Not an amount in dollars, up to $5,000: the limit is as it was.')).toBeVisible();
+  await limit.fill('30');
+  await limit.press('Tab');
+  await expect(limit).toHaveValue('30.00');
+  await toExtract(page);
+  await expect(raise).toHaveCount(0);
+  await expect(start).toBeEnabled();
+  await start.click();
+  expect((await page.evaluate(() => (window as unknown as { __pipelineRuns: { maxCostUsd: number; host: string }[] }).__pipelineRuns)).at(-1)).toMatchObject({ maxCostUsd: 30, host: 'runpod' });
+});
+
+test('a limit kept in Settings below what the API steps cost holds a run on this Mac too, and a raise goes when the limit changes', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('hyperstudy-annotator:api-limit', '0.1'));
+  // (a pipeline whose plan does not say the graph's cap is sent none, so there no limit is said either)
+  const old = await planned(page, '/?pipeline-demo');
+  await old.getByRole('checkbox', { name: 'Run Shot captions' }).check();
+  await expect(old.getByRole('button', { name: 'Start run' })).toBeEnabled();
+  await expect(old.getByText(/API steps may cost/)).toHaveCount(0);
+  const dialog = await planned(page, '/?pipeline-demo=remote');
+  const start = dialog.getByRole('button', { name: 'Start run' });
+  await expect(start).toBeEnabled();                                             // no API step yet: nothing to hold
+  await dialog.getByRole('checkbox', { name: 'Run Shot captions' }).check();
+  const over = dialog.getByText(/^API steps may cost up to \$\d+\.\d\d for this video; the limit is \$0\.10\./);
+  await expect(over).toBeVisible();
+  await expect(start).toBeDisabled();
+  await dialog.getByRole('button', { name: /^Raise it to \$\d+\.\d\d for this run$/ }).click();
+  await expect(over).toHaveCount(0);
+  await expect(start).toBeEnabled();
+  // the limit changed in Settings is the one meant now: the raise made before it is gone
+  await page.evaluate(() => localStorage.setItem('hyperstudy-annotator:api-limit', '0.05'));
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await toExtract(page);
+  await expect(dialog.getByText(/the limit is \$0\.05\./)).toBeVisible();
+  await expect(start).toBeDisabled();
+});
+
 test('a run on RunPod says what its pod reserves, needs its yes for your keys, and says the pod was deleted', async ({ page }) => {
   const dialog = await planned(page, '/?pipeline-demo=pod');
   await runOn(dialog, 'RunPod').check();

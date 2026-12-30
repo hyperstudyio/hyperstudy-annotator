@@ -653,7 +653,8 @@ pub async fn pipeline_remote_plan(state: State<'_, AppState>, graph: String, vid
 
 /// A run on a pod made for it, its cap raised by what the pod reserves (its hourly price for its whole deadline, which
 /// the pipeline works out from the video's length), as a cloud GPU for one step raises it (spendingCap): the API steps
-/// keep the cap they would have here. Read from a dry run, which says the reservation whatever the cap.
+/// keep the cap they would have here (the graph's, or the user's own limit: the page sends whichever, apiLimit.ts).
+/// Read from a dry run, which says the reservation whatever the cap.
 /// SHOWN: the reservation Extract showed, which a run's start may not exceed (planning has none yet).
 fn with_pod_reserve(p: &Pipeline, args: Vec<String>, shown: Option<f64>) -> Result<Vec<String>> {
     let rp = p.one(&[args.iter().map(String::as_str).collect::<Vec<_>>(), vec!["--dry-run"]].concat(), "remote_plan")?;
