@@ -17,7 +17,7 @@
   $effect(() => {
     if (!canvas || width <= 0) return;
     void theme();   // its faint lines are the look's (--color-rule): drawn again when the look changes
-    const rule = getComputedStyle(canvas).getPropertyValue('--color-rule').trim() || 'rgba(255,255,255,0.12)';
+    const rule = getComputedStyle(canvas).getPropertyValue('--color-rule').trim();
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(width * dpr); canvas.height = Math.round(H * dpr);
     const g = canvas.getContext('2d')!;
