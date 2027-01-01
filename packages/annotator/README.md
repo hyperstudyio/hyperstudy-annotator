@@ -30,6 +30,8 @@ it, as `httpSource` does: plain relative segments only, as the desktop app's `bu
   rules out of `.hs-annotator` (`:not(.hs-annotator *)`, or scope them to the host's own containers). HyperStudy's
   global rules that match the editor's elements (`* { box-sizing: inherit }`, `h1`) are covered by a test; its `a`
   rule matches nothing here, as the editor has no links.
+- **Light or dark.** `<Viewer theme="light">` (or `Workspace`) gives the light look, for a page that is light; dark is
+  the default, and the prop can change while the viewer is open. The panels it opens on the page's body follow it.
 - **Theme.** The colours are custom properties set on `.hs-annotator`. Override them on `.hs-annotator` itself
   (`.hs-annotator { --color-primary: … }`), not under an ancestor of the viewer: the panels it opens are on the page's
   body, outside that ancestor, and would keep the defaults. One theme per page.
@@ -43,6 +45,15 @@ it, as `httpSource` does: plain relative segments only, as the desktop app's `bu
   segment's, and only on the manifest's own origin. The stream's origin must allow the page's (CORS), and the page's
   content security policy must allow it in `connect-src` and `blob:` in `media-src` and `worker-src`. When the
   signature runs out the viewer is told to reload; the host gives a fresh one with a new source.
+- **Measures.** `series` on the source draws the host's own measures over time as lines on the timeline, in a Measures
+  group: ratings, physiology, a model's output. One row per series, its lines on one scale (`range`, or the data's
+  own), each line a value every `step` seconds from `t0` or at each of `times`; a `null` value is a gap. The row's
+  label says each line's value at the playhead. They are looked at, never edited, and are not part of the bundle.
+
+  ```js
+  series: [{ id: 'joy', name: 'Joy', unit: '%', range: [0, 100], note: 'mean of 35 viewers',
+             lines: [{ id: 'mean', name: 'mean', step: 1, values: [12, 14, 13, null, 20] }] }]
+  ```
 - **Links out.** A model's page opens through `openExternal`, a new tab by default, and only on the hosts in `OPENABLE`.
 
 Requires `svelte` ^5.53. Built with `npm run package` (svelte-package, then publint); the desktop app reads the

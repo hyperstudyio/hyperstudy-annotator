@@ -5,6 +5,8 @@ import { GROUP_KEYS, ordered } from '../model/view.svelte';
 import { NEUTRAL, plural, type Selection, type Session } from '../model/session.svelte';
 import { NOT_PERSON } from '../model/corrections';
 import { AFFECT_COLOURS, lerpHex, rangeOf, type AffectDim, type AffectPoint } from '../draw/plots';
+import { SERIES_COLOURS, linesRange } from '../draw/plots';
+import type { Series, SeriesLine } from '../source';
 import { fmt } from '../geometry';
 import type { ProsodyCaption, Span, Utterance } from '../types';
 
@@ -37,9 +39,17 @@ export type Label =
   | { kind: 'voice'; voice: string | null }
   | { kind: 'object'; identity: string }
   | { kind: 'type'; type: string; text: string }
-  | { kind: 'affect'; model: string; title: string };
+  | { kind: 'affect'; model: string; title: string }
+  | { kind: 'series'; series: string; text: string; title: string };
 
-export type Plot = { kind: 'waveform' } | { kind: 'pitch' } | { kind: 'affect'; points: AffectPoint[]; ranges: Record<AffectDim, [number, number]> };
+export type Plot = { kind: 'waveform' } | { kind: 'pitch' } | { kind: 'affect'; points: AffectPoint[]; ranges: Record<AffectDim, [number, number]> }
+  | { kind: 'series'; lines: SeriesLineDrawn[]; range: [number, number] };
+/** A measure's line with the colour it is drawn in. */
+export type SeriesLineDrawn = SeriesLine & { colour: string };
+/** A measure's lines as drawn, and its scale: the host's colours and range, else the editor's own and the data's. */
+export function seriesDrawn(x: Series): { lines: SeriesLineDrawn[]; range: [number, number] } {
+  return { lines: x.lines.map((l, i) => ({ ...l, colour: l.colour ?? SERIES_COLOURS[i % SERIES_COLOURS.length] })), range: x.range ?? linesRange(x.lines) };
+}
 export type Drop = { person: string } | { voice: string | null } | { other: true };
 
 export interface Row {
@@ -269,6 +279,16 @@ export function buildGroups(s: Session): Group[] {
   groups.push({ key: 'annotations', label: 'Annotations', count: `${notes.length}`,
     rows: typeRows.length ? typeRows : [{ id: 'no-types', label: { kind: 'text', text: s.readOnly ? 'None' : 'No types yet' }, bars: [], hint: s.readOnly ? undefined : '+ beside Annotations adds a type: what you code, as a row of its own', hideable: false }],
     summary: notes.map((n) => ({ key: n.id, start: n.start, end: n.end, colour: '#ce93d8', flags: [] })) });
+
+  // what the host measured over time, as lines: one row each
+  if (s.series.length) {
+    groups.push({ key: 'measures', label: 'Measures', count: `${s.series.length}`, summary: [], rows: s.series.map((x) => {
+      const { lines, range } = seriesDrawn(x);
+      return { id: `series:${x.id}`, height: 44, bars: [], plot: { kind: 'series', lines, range },
+        label: { kind: 'series', series: x.id, text: x.name,
+          title: [x.name, x.note, `Scale ${range.map((v) => `${+v.toFixed(2)}${x.unit ?? ''}`).join(' to ')}`].filter(Boolean).join('\n') } };
+    }) });
+  }
 
   return groups;
 }

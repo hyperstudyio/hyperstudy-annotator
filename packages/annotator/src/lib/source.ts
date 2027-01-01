@@ -10,6 +10,35 @@ import type { Manifest } from './types';
  *  segment), for a CDN whose signed URL covers a whole folder (CloudFront's `Policy`, `Signature` and `Key-Pair-Id`). */
 export interface VideoStream { query?: string }
 
+/** A measure over time that the host gives the editor to draw as lines on the timeline: ratings, physiology, a
+ *  model's output. Not part of the bundle and never edited. One row per series; its lines share the row's scale. */
+export interface Series {
+  id: string;
+  name: string;
+  lines: SeriesLine[];
+  /** The ends of the row's scale; the smallest and largest value of its lines when absent. */
+  range?: [number, number];
+  /** Said with a value (`%`, ` bpm`). */
+  unit?: string;
+  /** More about it, shown when the pointer rests on the row's name (who rated, how it was averaged). */
+  note?: string;
+}
+/** One line: a value every `step` seconds from `t0` (0 when absent), or at each of `times` (seconds, increasing).
+ *  A null value is a gap: the line stops there and starts again at the next value. */
+export interface SeriesLine {
+  id: string;
+  name: string;
+  /** #rrggbb; one of the editor's own when absent. */
+  colour?: string;
+  step?: number;
+  t0?: number;
+  times?: number[];
+  values: (number | null)[];
+}
+
+/** The editor's look: dark (its own, and the default) or light, for a page that is light. */
+export type Theme = 'dark' | 'light';
+
 /** The op log of one bundle. Every method returns what the store holds afterwards, so the caller can tell when
  *  another writer (another browser tab) changed the log in between. */
 export interface CorrectionStore {
@@ -62,6 +91,8 @@ export interface BundleSource {
    *  that publishes finished annotations, or a viewer who may not change them. `corrections.append` and `replace`
    *  are then never called, so such a source's store can refuse them. */
   readOnly?: boolean;
+  /** Measures over time to draw as lines on the timeline (the Measures group). */
+  series?: Series[];
   /** Earlier versions of this video, when the source knows about them. */
   lineage?: Lineage;
   /** A layer file, parsed; null when the manifest lists no such layer. */

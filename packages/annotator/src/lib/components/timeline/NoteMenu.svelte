@@ -4,13 +4,13 @@
   // person when its type is about one), on Escape, or on a click anywhere else. It lives at the end of the page, as a
   // Popover's panel does, so no sticky label draws over it; it follows the bar when the timeline scrolls.
   import { tick, untrack } from 'svelte';
-  import { useSession } from '../../model/context';
+  import { useSession, useTheme } from '../../model/context';
   import { fmt } from '../../geometry';
   import { placeBy, type Placement } from '../ui/place';
   import NoteFields from '../inspect/NoteFields.svelte';
 
   let { id }: { id: string } = $props();
-  const s = useSession();
+  const s = useSession(), theme = useTheme();
   const n = $derived(s.S.notes.get(id));
   const type = $derived(n ? s.typeOf(n.type) : undefined);
   const WIDTH = 300;
@@ -53,7 +53,7 @@
 <svelte:window onpointerdown={outside} onresize={place} onscrollcapture={place} />
 
 {#if n && type && at}
-  <div class="hs-annotator note-menu" bind:this={panel} use:toBody role="dialog" aria-label={`${type.name} annotation`} tabindex="-1"
+  <div class="hs-annotator note-menu" data-theme={theme()} bind:this={panel} use:toBody role="dialog" aria-label={`${type.name} annotation`} tabindex="-1"
     style:width="{Math.min(WIDTH, window.innerWidth - 16)}px" style:left="{at.left}px" style:max-height="{at.max}px"
     style:top={at.top === null ? undefined : `${at.top}px`} style:bottom={at.bottom === null ? undefined : `${at.bottom}px`}
     {onkeydown} {onfocusout}>

@@ -1,7 +1,7 @@
 // Per-viewer layout: which timeline groups and rows are hidden, collapsed, reordered or resized, the overlay layers,
 // the drawer and the splitters. Kept in localStorage per video. Never corrections: nothing here changes the data.
 
-export const GROUP_KEYS = ['audio', 'prosody', 'people', 'objects', 'gestures', 'social', 'sounds', 'text', 'annotations'] as const;
+export const GROUP_KEYS = ['audio', 'prosody', 'people', 'objects', 'gestures', 'social', 'sounds', 'text', 'annotations', 'measures'] as const;
 export type GroupKey = (typeof GROUP_KEYS)[number];
 
 export interface OverlayLayers {

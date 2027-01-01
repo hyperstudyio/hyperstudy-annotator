@@ -9,7 +9,7 @@ export { default as Workspace } from './components/Workspace.svelte';
 export { default as Popover } from './components/ui/Popover.svelte';
 
 // Where a bundle comes from, and where its edits are kept
-export type { BundleSource, CarryRecord, CorrectionStore, EarlierVersion, FoundFile, Lineage, TypesElsewhere, VideoStream } from './source';
+export type { BundleSource, CarryRecord, CorrectionStore, EarlierVersion, FoundFile, Lineage, Series, SeriesLine, Theme, TypesElsewhere, VideoStream } from './source';
 export { LocalCorrectionStore, bundlePath, httpSource, localTypesElsewhere } from './webSource';
 
 // The model: a bundle, an open session on it, its edit log and the annotated result

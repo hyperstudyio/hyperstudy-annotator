@@ -10,6 +10,7 @@ import {
 import { View, type Tab } from './view.svelte';
 import { Playback } from '../playback.svelte';
 import type { CarryRecord, CorrectionStore, EarlierVersion, Lineage } from '../source';
+import type { Series } from '../source';
 import { carryOver } from './carryover';
 import { alignWords, replaceWord, type TimedWord } from '../timeline/words';
 import type {
@@ -74,6 +75,8 @@ export class Session {
   /** Shown, not edited (BundleSource.readOnly): nothing is written to the store, and the views offer no edits. Set
    *  by the workspace, from the source, before anything is drawn. */
   readOnly = false;
+  /** Measures over time the host gave to draw as lines (BundleSource.series), set by the workspace as `readOnly` is. */
+  series: Series[] = [];
 
   /** The log as stored: every op appended, undone ones and the reverts that undid them included. */
   log = $state.raw<Op[]>([]);
