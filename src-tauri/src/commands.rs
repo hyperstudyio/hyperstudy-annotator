@@ -591,14 +591,23 @@ fn finished_since(state: &AppState, p: &Pipeline, run: &str) {
 }
 
 fn retire(db: &Mutex<rusqlite::Connection>, run: &str, delete_pod: impl Fn(&str) -> std::result::Result<(), String>) {
-    let earlier = crate::remote_runs::chain(&db.lock().unwrap(), run).unwrap_or_default();
+    // (a database error leaves a run listed that was finished: said, as nothing here can do more about it)
+    let said = |what: &str, e: &dyn std::fmt::Display| eprintln!("run {run} was finished, but {what}: {e}");
+    let earlier = crate::remote_runs::chain(&db.lock().unwrap(), run).unwrap_or_else(|e| { said("the runs it carried on could not be read", &e); vec![] });
     for run in std::iter::once(run.to_string()).chain(earlier) {
         let got = crate::remote_runs::get(&db.lock().unwrap(), &run);
-        let Ok(Some(r)) = got else { continue };
+        let r = match got {
+            Ok(Some(r)) => r,
+            Ok(None) => continue,
+            Err(e) => { said("its record could not be read", &e); continue }
+        };
         if r.state == "imported" || (r.host == pipeline::POD && r.state == "running" && delete_pod(&run).is_err()) {
             continue;
         }
-        let _ = crate::remote_runs::set_state(&db.lock().unwrap(), &run, "imported", None);
+        let set = crate::remote_runs::set_state(&db.lock().unwrap(), &run, "imported", None);
+        if let Err(e) = set {
+            said("it could not be marked so", &e);
+        }
     }
 }
 
