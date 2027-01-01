@@ -62,17 +62,35 @@ pub fn continues(conn: &Connection, run: &str) -> Result<Option<String>> {
                       |r| r.get::<_, Option<String>>(0)).optional()?.flatten())
 }
 
+/// Every run RUN carries on, nearest first: the run it continues, the run that one continues, and so on (each named
+/// once: a record that names itself, or one already seen, ends it).
+pub fn chain(conn: &Connection, run: &str) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let mut at = run.to_string();
+    while let Some(first) = continues(conn, &at)? {
+        if first == run || out.contains(&first) {
+            break;
+        }
+        out.push(first.clone());
+        at = first;
+    }
+    Ok(out)
+}
+
 /// The runs Extract lists: running there (or being imported), or failed and not put away; newest first. A failed run
 /// that a listed run carries on is not listed beside it: it is that run that is followed, or continued if it fails
 /// too (continued from the first again, there would be two of one run, each with a pod and a bundle). Put away or
 /// canceled, the run it was to finish is listed again.
 pub fn open(conn: &Connection) -> Result<Vec<RemoteRun>> {
     let mut stmt = conn.prepare(&format!(
-        "{SELECT} AS r WHERE state IN ('running', 'importing', 'failed') AND NOT EXISTS (
-             SELECT 1 FROM remote_runs c WHERE c.state IN ('running', 'importing', 'failed') AND json_extract(c.choices, '$.continues') = r.run)
-         ORDER BY started_at DESC"))?;
+        "{SELECT} WHERE state IN ('running', 'importing', 'failed') ORDER BY started_at DESC"))?;
     let rows = stmt.query_map([], row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+    // (through any number of runs: the first of three is not listed beside the third)
+    let mut carried = std::collections::HashSet::new();
+    for r in &rows {
+        carried.extend(chain(conn, &r.run)?);
+    }
+    Ok(rows.into_iter().filter(|r| !carried.contains(&r.run)).collect())
 }
 
 #[cfg(test)]
@@ -120,6 +138,25 @@ mod tests {
         set_state(&conn, next, "imported", None).unwrap();
         set_state(&conn, first, "imported", None).unwrap();   // (as the import of the run that finished it does)
         assert!(listed(&conn).is_empty());
+    }
+
+    #[test]
+    fn a_run_that_carries_on_a_run_that_carried_one_on_stands_for_both() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        let (a, b, c) = ("20261029-120000-aaaaaa", "20261029-130000-bbbbbb", "20261029-140000-cccccc");
+        record(&conn, a, "runpod", "/v/a.mp4", &serde_json::json!({})).unwrap();
+        record(&conn, b, "lab", "/v/a.mp4", &serde_json::json!({"continues": a})).unwrap();
+        record(&conn, c, "lab", "/v/a.mp4", &serde_json::json!({"continues": b})).unwrap();
+        set_state(&conn, a, "failed", None).unwrap();
+        set_state(&conn, b, "failed", None).unwrap();
+        assert_eq!(chain(&conn, c).unwrap(), [b, a]);
+        assert_eq!(open(&conn).unwrap().into_iter().map(|r| r.run).collect::<Vec<_>>(), [c]);
+        // a record that names itself, or two that name each other, end it
+        record(&conn, "20261029-150000-dddddd", "lab", "/v/a.mp4", &serde_json::json!({"continues": "20261029-150000-dddddd"})).unwrap();
+        assert!(chain(&conn, "20261029-150000-dddddd").unwrap().is_empty());
+        conn.execute("UPDATE remote_runs SET choices = json_set(choices, '$.continues', ?1) WHERE run = ?2", params![c, a]).unwrap();
+        assert_eq!(chain(&conn, c).unwrap(), [b, a]);
     }
 
     #[test]

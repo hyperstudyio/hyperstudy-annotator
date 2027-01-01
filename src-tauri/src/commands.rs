@@ -577,12 +577,24 @@ fn bring_here(state: &AppState, p: &Pipeline, run: &str) -> Result<()> {
 /// RUN, which failed or was canceled on another machine, has since been finished (continued, and imported): it is no
 /// longer listed as failed. One still listed because its pod could not be deleted stays listed until it is (a pod
 /// is billed while it exists): the listing, and Dismiss, try again.
+///
+/// And with it every run it carried on, back to the first (RUN continued a run that continued another): each is
+/// finished by this one, whoever imported it. The database is locked for one statement at a time, never across a
+/// call that locks it again (a pod's deletion is a command of its own, run with it unlocked).
 fn finished_since(state: &AppState, p: &Pipeline, run: &str) {
-    let Ok(Some(r)) = crate::remote_runs::get(&state.db.lock().unwrap(), run) else { return };
-    if r.host == pipeline::POD && r.state == "running" && delete_pod(p, run).is_err() {
-        return;
+    retire(&state.db, run, |pod| delete_pod(p, pod));
+}
+
+fn retire(db: &Mutex<rusqlite::Connection>, run: &str, delete_pod: impl Fn(&str) -> std::result::Result<(), String>) {
+    let earlier = crate::remote_runs::chain(&db.lock().unwrap(), run).unwrap_or_default();
+    for run in std::iter::once(run.to_string()).chain(earlier) {
+        let got = crate::remote_runs::get(&db.lock().unwrap(), &run);
+        let Ok(Some(r)) = got else { continue };
+        if r.state == "imported" || (r.host == pipeline::POD && r.state == "running" && delete_pod(&run).is_err()) {
+            continue;
+        }
+        let _ = crate::remote_runs::set_state(&db.lock().unwrap(), &run, "imported", None);
     }
-    let _ = crate::remote_runs::set_state(&state.db.lock().unwrap(), run, "imported", None);
 }
 
 /// How RUN ended, step by step (the pipeline's `status` of it), for Extract to show a run it did not follow to its end.
@@ -973,11 +985,7 @@ fn finish_remote(state: &AppState, p: &Pipeline, run: &str, host: &str, video: &
                 Ok(v) => {
                     set("imported", None)?;
                     // the run it carried on is finished with it, whoever imported it
-                    if let Some(first) = crate::remote_runs::continues(&state.db.lock().unwrap(), run)? {
-                        if let Ok(first) = pipeline::run_id(&first) {
-                            finished_since(state, p, first);
-                        }
-                    }
+                    finished_since(state, p, run);
                     Ok(Some(v))
                 }
                 Err(e) => { set("running", Some(&format!("Finished on {}; not imported yet: {e}", pipeline::machine_title(host))))?; Err(e) }
@@ -1253,6 +1261,29 @@ pub fn stop_on_exit(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_imported_finishes_every_run_it_carried_on_and_a_pod_not_yet_deleted_stays_listed() {
+        // review of #75: this locked the database while it still held it (the app froze at the first continued run
+        // imported), and retired only the nearest run of a chain
+        let db = Mutex::new(Connection::open_in_memory().unwrap());
+        crate::db::migrate(&db.lock().unwrap()).unwrap();
+        let (a, b, c) = ("20261029-120000-aaaaaa", "20261029-130000-bbbbbb", "20261029-140000-cccccc");
+        {
+            let conn = db.lock().unwrap();
+            crate::remote_runs::record(&conn, a, pipeline::POD, "/v/a.mp4", &serde_json::json!({})).unwrap();   // its pod not deleted yet
+            crate::remote_runs::record(&conn, b, "lab", "/v/a.mp4", &serde_json::json!({"continues": a})).unwrap();
+            crate::remote_runs::record(&conn, c, "lab", "/v/a.mp4", &serde_json::json!({"continues": b})).unwrap();
+            crate::remote_runs::set_state(&conn, b, "failed", None).unwrap();
+            crate::remote_runs::set_state(&conn, c, "imported", None).unwrap();
+        }
+        let state = |run: &str| crate::remote_runs::get(&db.lock().unwrap(), run).unwrap().unwrap().state;
+        retire(&db, c, |_| Err("RunPod cannot be reached".into()));
+        assert_eq!((state(a), state(b), state(c)), ("running".into(), "imported".into(), "imported".into()));
+        let asked = std::cell::RefCell::new(Vec::new());
+        retire(&db, c, |pod| { asked.borrow_mut().push(pod.to_string()); Ok(()) });
+        assert_eq!((state(a), asked.into_inner()), ("imported".into(), vec![a.to_string()]));
+    }
 
     fn idle() -> (Mutex<SetupStatus>, Mutex<Option<String>>) {
         (Mutex::new(SetupStatus { state: SetupState::Done, installed: true, ..Default::default() }), Mutex::new(None))
