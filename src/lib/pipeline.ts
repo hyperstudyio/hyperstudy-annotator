@@ -267,10 +267,11 @@ export interface RemoteRun { run: string; host: string; video: string; state: 'r
 export interface RunStatus { run: string; status: string; tasks: { node: string; state: string; error: string | null }[] }
 /** A run's `status` as the messages a follower of it would have had. */
 export function endedAs(s: RunStatus): PipelineMessage[] {
-  const kind: Record<string, string> = { succeeded: 'task.succeeded', failed: 'task.failed', canceled: 'task.canceled' };
+  // (a step the cache answered, or one the run was given as done, finished as one that ran did: it is not left to run)
+  const kind: Record<string, string> = { succeeded: 'task.succeeded', cached: 'task.cached', failed: 'task.failed', canceled: 'task.canceled' };
   return [{ v: 1, type: 'run.created', run: s.run, store: '' },
     ...s.tasks.filter((t) => kind[t.state]).map((t): PipelineMessage => ({ v: 1, type: 'event', run: s.run, node: t.node, kind: kind[t.state],
-      message: t.state === 'succeeded' ? '' : t.error ?? '', at: null })),
+      message: t.state === 'succeeded' || t.state === 'cached' ? '' : t.error ?? '', at: null })),
     ...(s.status === 'running' ? [] : [{ v: 1, type: 'run.finished', run: s.run, status: s.status } as PipelineMessage])];
 }
 
