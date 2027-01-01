@@ -9,10 +9,23 @@
   --color-bg-base: #121212; --color-bg-surface: #1c1c1c; --color-bg-elevated: #252525; --color-bg-card: #2c2c2c; --color-bg-hover: #333;
   --color-border-default: #333; --color-border-strong: #444;
   --color-text-primary: #e0e0e0; --color-text-secondary: #b0b0b0; --color-text-muted: #999;
+  /* inputs; faint lines over the timeline (cuts, a plot's midline); the ring round what is selected; your annotations */
+  --color-bg-input: #1f1f1f; --color-rule: rgba(255, 255, 255, .12); --color-selected: #fff; --color-annotation: #ce93d8;
   --label-w: 170px;
   color-scheme: dark;
   background: var(--color-bg-base); color: var(--color-text-primary); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
   box-sizing: border-box;
+}
+/* The light look (the `theme` given to Viewer or Workspace; the root and each panel on the page's body carry it). It
+   weighs what the root rule does, so a page's own `.hs-annotator { --color-…: … }` after it still wins. */
+.hs-annotator:where([data-theme=light]) {
+  --color-primary: #2e7d32; --color-primary-light: rgba(46, 125, 50, .12);
+  --color-danger: #c62828; --color-caution: #b45309; --color-caution-light: rgba(180, 83, 9, .12); --color-info: #1d5fd0;
+  --color-bg-base: #fff; --color-bg-surface: #f7f7f6; --color-bg-elevated: #fff; --color-bg-card: #f0f0ee; --color-bg-hover: #e6e6e3;
+  --color-border-default: #e0e0dc; --color-border-strong: #c9c9c4;
+  --color-text-primary: #1a1a1a; --color-text-secondary: #444; --color-text-muted: #6b6b6b;
+  --color-bg-input: #fff; --color-rule: rgba(0, 0, 0, .14); --color-selected: #111; --color-annotation: #9c4fb0;
+  color-scheme: light;
 }
 :where(.hs-annotator) * { box-sizing: border-box; }
 :where(.hs-annotator) button { font: inherit; color: inherit; background: var(--color-bg-card); border: 1px solid var(--color-border-strong); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
@@ -24,7 +37,7 @@
 :where(.hs-annotator) .error { color: var(--color-danger); }
 :where(.hs-annotator) kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--color-border-strong); border-radius: 3px; padding: 0 4px; color: var(--color-text-secondary); }
 :where(.hs-annotator) input:not([type]), :where(.hs-annotator) input[type=text], :where(.hs-annotator) input[type=password],
-:where(.hs-annotator) input[type=number], :where(.hs-annotator) select, :where(.hs-annotator) textarea { font: inherit; color: inherit; background: #1f1f1f; border: 1px solid var(--color-border-strong); border-radius: 6px; padding: 4px 8px; }
+:where(.hs-annotator) input[type=number], :where(.hs-annotator) select, :where(.hs-annotator) textarea { font: inherit; color: inherit; background: var(--color-bg-input); border: 1px solid var(--color-border-strong); border-radius: 6px; padding: 4px 8px; }
 :where(.hs-annotator) textarea { width: 100%; resize: vertical; min-height: 54px; }
 :where(.hs-annotator) button.link { background: none; border: 0; padding: 0; color: var(--color-info); border-radius: 0; }
 :where(.hs-annotator) button.link:hover:not(:disabled) { background: none; text-decoration: underline; }

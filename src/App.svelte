@@ -92,8 +92,10 @@
       ((window as unknown as { __pipelineServers: unknown[] }).__pipelineServers = []))));
     // &view-only: shown, not edited (BundleSource.readOnly); &stream-query=<query>: the video is a stream whose
     // requests carry that query (BundleSource.videoStream). Both are for trying the package's options in a browser.
+    // &series=<URL of a JSON list of measures>: lines on the timeline (BundleSource.series); &theme=light: the light look.
     if (bundle) httpSource(bundle, q.get('video'), q.get('previous'))
-      .then((s) => (source = { ...s, readOnly: q.has('view-only'), videoStream: q.has('stream-query') ? { query: q.get('stream-query')! } : undefined }))
+      .then(async (s) => (source = { ...s, readOnly: q.has('view-only'), videoStream: q.has('stream-query') ? { query: q.get('stream-query')! } : undefined,
+        series: q.get('series') ? await (await fetch(q.get('series')!)).json() : undefined }))
       .catch((e) => (error = String(e)));
   }
 
@@ -146,7 +148,7 @@
         <Annotator {library} active={page === 'annotator'} request={openRequest} onrequested={() => (openRequest = null)}
           onmodal={(m) => (modal = m)} />
       {:else if source}
-        <Viewer {source} active={page === 'annotator'} onmodal={(m) => (modal = m)} {openExternal} />
+        <Viewer {source} active={page === 'annotator'} onmodal={(m) => (modal = m)} {openExternal} theme={q.get('theme') === 'light' ? 'light' : 'dark'} />
       {:else}
         <div class="browser">
           <h1 class="page-title">Annotator</h1>

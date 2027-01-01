@@ -3,7 +3,7 @@
   // type, a model), a grip to move the row within its group, and a button to hide it. An annotation type's name opens
   // the type to edit, and makes it the one keys annotate with (marked by its filled dot).
   import { useSession } from '../../model/context';
-  import { AFFECT_COLOURS } from '../../draw/plots';
+  import { AFFECT_COLOURS, valueAt } from '../../draw/plots';
   import { NEUTRAL } from '../../model/session.svelte';
   import type { Row } from '../../timeline/rows';
   import Crop from '../ui/Crop.svelte';
@@ -18,6 +18,12 @@
   let { row, ongrip, onhide, info }: { row: Row; ongrip?: (e: PointerEvent) => void; onhide?: () => void; info?: string } = $props();
   const s = useSession();
   const L = $derived(row.label);
+  // a measure's lines, each with its value at the playhead
+  const now = $derived.by(() => {
+    if (L.kind !== 'series' || row.plot?.kind !== 'series') return [];
+    const unit = s.series.find((x) => x.id === L.series)?.unit ?? '', t = s.playback.time;
+    return row.plot.lines.map((l) => { const v = valueAt(l, t); return { id: l.id, name: l.name, colour: l.colour, text: v === null ? '–' : `${+v.toFixed(Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2)}${unit}` }; });
+  });
   const clickable = $derived(L.kind === 'person' || L.kind === 'object');
 
   function onclick() {
@@ -27,6 +33,7 @@
   const rename = $derived(s.readOnly ? '' : ' · double-click to rename');
   const title = $derived(L.kind === 'person' ? (s.special(L.person) ? 'Click to inspect' : `Click to inspect${rename}`)
     : L.kind === 'voice' ? `Off-screen voice${rename}` : L.kind === 'object' ? `Click to inspect${rename}`
+    : L.kind === 'series' ? `${L.title}${now.map((l) => `\n${l.name}: ${l.text}`).join('')}`
     : 'title' in L ? L.title : undefined);
 </script>
 
@@ -69,6 +76,10 @@
       </span>
     {/if}
     {/if}
+  {:else if L.kind === 'series'}
+    <span class="text fixed">{L.text}</span>
+    <!-- one line: its value; several: each line's name in its colour, then its value -->
+    <span class="dims values">{#each now as l (l.id)}<span style="color:{l.colour}">{now.length > 1 ? `${l.name} ` : ''}{l.text}</span> {/each}</span>
   {:else if L.kind === 'affect'}
     <span class="text fixed">{L.model}</span>
     <span class="dims"><span style="color:{AFFECT_COLOURS.arousal}">arousal</span> <span style="color:{AFFECT_COLOURS.valence}">valence</span></span>
@@ -90,14 +101,17 @@
   .clickable { cursor: pointer; }
   .clickable:hover { color: var(--color-text-primary); }
   .text { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; border: 1.5px solid #ce93d8; }
-  .dot.current { background: #ce93d8; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; border: 1.5px solid var(--color-annotation); }
+  .dot.current { background: var(--color-annotation); }
   .type-name { flex: 1; min-width: 0; display: flex; }
   .type-name :global(.pop) { min-width: 0; flex: 1; display: flex; }
   .type-name :global(.trigger) { min-width: 0; max-width: 100%; padding: 0; color: inherit; font: inherit; }
   .type-name :global(.trigger:hover) { color: var(--color-text-primary); text-decoration: underline dotted; text-underline-offset: 3px; }
   .text.fixed { flex: none; }
   .dims { font-size: 11px; white-space: nowrap; margin-left: 2px; }
+  .values span + span { margin-left: 6px; }
+  .values { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .lane-label:has(.values) .text.fixed { flex: 0 1 auto; min-width: 24px; overflow: hidden; text-overflow: ellipsis; }
   .grip { position: absolute; left: 3px; width: 10px; display: grid; place-items: center; color: var(--color-text-muted); cursor: grab; visibility: hidden; }
   .lane-label:hover .grip { visibility: visible; }
   .hide { visibility: hidden; background: none; border: 0; padding: 0 2px; color: var(--color-text-muted); line-height: 1; display: grid; place-items: center; }

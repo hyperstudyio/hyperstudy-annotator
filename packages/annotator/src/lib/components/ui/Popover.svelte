@@ -8,6 +8,9 @@
   // closes it, and it does not open, or stays open, while the button is out of reach (inert: a dialog is open).
   import type { Snippet } from 'svelte';
   import { placeBy, type Placement } from './place';
+  import { useTheme } from '../../model/context';
+
+  const theme = useTheme();   // the viewer's look, for the panel on the page's body; dark outside a viewer
 
   let { label, button, children, align = 'left', width = 240, title, buttonClass = '', chevron = true }: {
     /** what the button is called, for screen readers (its own text may be only part of it) */
@@ -67,7 +70,7 @@
     {@render button()}{#if chevron}<span class="chev" aria-hidden="true"></span>{/if}
   </button>
   {#if open}
-    <div class="hs-annotator panel" bind:this={panelEl} use:toBody style:width="{Math.min(width, window.innerWidth - 16)}px" style:top={at.top === null ? undefined : `${at.top}px`} style:bottom={at.bottom === null ? undefined : `${at.bottom}px`}
+    <div class="hs-annotator panel" data-theme={theme()} bind:this={panelEl} use:toBody style:width="{Math.min(width, window.innerWidth - 16)}px" style:top={at.top === null ? undefined : `${at.top}px`} style:bottom={at.bottom === null ? undefined : `${at.bottom}px`}
       style:left="{at.left}px" style:max-height="{at.max}px" role="dialog" aria-label={label} tabindex="-1" use:focusFirst
       {onkeydown} {onfocusout}>
       {@render children(close)}

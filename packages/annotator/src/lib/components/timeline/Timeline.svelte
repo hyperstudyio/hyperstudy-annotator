@@ -31,7 +31,7 @@
   const s = useSession();
   const pb = s.playback;
   const duration = $derived(s.bundle.duration);
-  const GROUP_NAMES: Record<string, string> = { audio: 'Audio', prosody: 'Prosody', people: 'People', objects: 'Objects', gestures: 'Gestures', social: 'Social', sounds: 'Sounds', text: 'Text', annotations: 'Annotations' };
+  const GROUP_NAMES: Record<string, string> = { audio: 'Audio', prosody: 'Prosody', people: 'People', objects: 'Objects', gestures: 'Gestures', social: 'Social', sounds: 'Sounds', text: 'Text', annotations: 'Annotations', measures: 'Measures' };
   const RANGE_MIN_S = 0.2, DRAG_PX = 5, SPEECH_DRAG_PX = 6;
 
   let scroller = $state<HTMLDivElement>();
@@ -420,7 +420,7 @@
     <Popover label="Layers shown in the timeline" title="Choose which layers the timeline shows" width={200} buttonClass="plain">
       {#snippet button()}Layers{/snippet}
       {#snippet children()}
-        {#each GROUP_KEYS as key (key)}
+        {#each GROUP_KEYS.filter((k) => k !== 'measures' || s.series.length) as key (key)}
           <label class="menu-item"><input type="checkbox" checked={!s.view.s.hiddenGroups.includes(key)} onchange={(e) => s.view.setGroupShown(key, e.currentTarget.checked)} />{GROUP_NAMES[key]}</label>
         {/each}
       {/snippet}
@@ -614,13 +614,13 @@
   .bar.excluded { background: transparent !important; border: 1px dashed var(--color-text-muted); color: var(--color-text-muted); }
   .bar.unconfirmed { outline: 1px dashed var(--color-text-muted); outline-offset: -1px; }
   .bar.flagged { box-shadow: inset 0 -3px 0 var(--color-caution); }
-  .bar.selected { outline: 2px solid #fff; outline-offset: 0; z-index: 2; opacity: 1; }
+  .bar.selected { outline: 2px solid var(--color-selected); outline-offset: 0; z-index: 2; opacity: 1; }
   .bar.shot { background: var(--color-bg-card); color: var(--color-text-muted); border-radius: 0; border-right: 2px solid var(--color-bg-base); }
   .bar.shot.odd { background: var(--color-bg-elevated); }
   .bar.neutral { background: #8a8a8a; }
   .bar.summary { opacity: .5; pointer-events: none; height: 16px; border-radius: 4px; }
 
-  .cut { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.12); pointer-events: none; z-index: 1; }
+  .cut { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--color-rule); pointer-events: none; z-index: 1; }
   .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--color-primary); pointer-events: none; z-index: 2; }
   .clip-span { position: absolute; top: 0; bottom: 0; background: rgba(76,175,80,.14); border-left: 1px solid var(--color-primary); border-right: 1px solid var(--color-primary); pointer-events: none; z-index: 1; }
   .marking { position: absolute; top: 0; bottom: 0; background: rgba(33,150,243,.18); pointer-events: none; z-index: 1; }

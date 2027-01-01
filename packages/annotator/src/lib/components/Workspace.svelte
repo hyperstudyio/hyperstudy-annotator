@@ -9,7 +9,7 @@
   import type { Snippet } from 'svelte';
   import { provideSession } from '../model/context';
   import type { Session } from '../model/session.svelte';
-  import type { BundleSource } from '../source';
+  import type { BundleSource, Theme } from '../source';
   import type { OpenExternal } from '../links';
   import { DRAWER_W } from '../model/view.svelte';
   import Header from './Header.svelte';
@@ -27,14 +27,17 @@
   // (CarryOffer), so what the app shows around the workspace is out of reach too, as the workspace is.
   // `title`: what the header shows for the video's name (the desktop app's switcher between videos); its name else.
   // `openExternal`: how a page outside the annotator opens (a model's page); a new browser tab unless the app says.
-  let { session: s, source, onback, active = true, onmodal, title, openExternal }: {
+  // `theme`: the look, dark unless the app says light (a page that is light); it can change while the viewer is open.
+  let { session: s, source, onback, active = true, onmodal, title, openExternal, theme = 'dark' }: {
     session: Session; source: BundleSource; onback?: () => void; active?: boolean; onmodal?: (open: boolean) => void; title?: Snippet;
-    openExternal?: OpenExternal;
+    openExternal?: OpenExternal; theme?: Theme;
   } = $props();
   // svelte-ignore state_referenced_locally
   s.readOnly = !!source.readOnly;   // before anything is drawn: a view-only bundle never shows an edit to take back
   // svelte-ignore state_referenced_locally
-  provideSession(s, source, openExternal);
+  s.series = source.series ?? [];
+  // svelte-ignore state_referenced_locally
+  provideSession(s, source, openExternal, () => theme);
   const pb = $derived(s.playback);
   const TIMELINE_MIN_H = 120, VIDEO_MIN_H = 220;
 
@@ -105,7 +108,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="hs-annotator annotator-root">
+<div class="hs-annotator annotator-root" data-theme={theme}>
   <div class="viewer" inert={s.modal}>
     <Header {onback} {title} />
     <div class="workspace" style="--drawer-w:{drawerW}">
