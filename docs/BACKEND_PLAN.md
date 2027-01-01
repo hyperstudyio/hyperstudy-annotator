@@ -323,6 +323,23 @@ Checked:
   app's process. It does not stop a closed lid's sleep (plan phase 7: runs coordinated off the Mac). A run on the Mac
   alone holds none: none of its steps is watched from another machine. Elsewhere than macOS it does nothing.
 
+- **Continue** (perception 0.1.10: `continue RUN`, `remote continue HOST RUN`): a run that failed or was canceled is
+  finished from where it stopped, where it was or on another machine (Run on, open again after a failure; it starts at
+  where the run was). The steps that finished keep their results and send nothing again; the replies a step paid for
+  before it stopped are kept by the pipeline and not paid for again.
+  - *Consent*: the steps left may send what the run was turned on to send (`choices.uploads`, recorded at its
+    start), checked against the pipeline's own plan of the run's graph (`continue RUN --dry-run`, its steps marked
+    `done`): never a plan of choices the page sends. A record from before that was kept, and a step that would send
+    more, ask first. Another machine is said first, with what it receives (and a pod's reservation), as for a new run.
+  - *Cap*: Continue sends none. The run goes on under the cap it was started with and what it has spent; on another
+    machine the new run has what the first had left. A run that was on a pod holds only what its API steps had left
+    (the pod's unused reservation is not theirs to spend), and a new pod's reservation is added as for a new run.
+  - *One run, once*: the run that carries another on says which (`choices.continues`). Whoever imports it (its
+    follower, or a later listing) finishes every run it carried on, and meanwhile those are not listed to be continued
+    again. A lab server's run is fetched before it is carried on; the pipeline leaves a run carried on here as it is
+    on any later fetch.
+  - The Mac is kept awake for steps left on other machines, as for a run started here.
+
 Not yet:
 - the native window checked by hand.
 

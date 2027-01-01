@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { apiCost, blockers, canPick, choiceLabel, consentFor, dest, keepChoices, mustTurnOnFirst, placeTick, sends, spendingCap, tick, unagreed, defaultFeatures, duration, foldRun, picked, placeLabel, placeName, placesFor, schedule, settingsFor, runnable, totalEstimate, keyRows, keysSent, keysText, featureOf, featureRows, neededFeature, untickFeature, withMoves, featureState, oncePerModel, ofGraph, upToCent, stepGroups, stepsOf, tickFeature, givesOf, listed, neededFor, type ModelInfo, type NodeState, type Plan, type PlanNode, type PipelineMessage, type Setting, type StepInfo, type Ticked } from './pipeline';
+import { apiCost, endedAs, blockers, canPick, choiceLabel, consentFor, dest, keepChoices, mustTurnOnFirst, placeTick, sends, spendingCap, tick, unagreed, defaultFeatures, duration, foldRun, picked, placeLabel, placeName, placesFor, schedule, settingsFor, runnable, totalEstimate, keyRows, keysSent, keysText, featureOf, featureRows, neededFeature, untickFeature, withMoves, featureState, oncePerModel, ofGraph, upToCent, stepGroups, stepsOf, tickFeature, givesOf, listed, neededFor, type ModelInfo, type NodeState, type Plan, type PlanNode, type PipelineMessage, type Setting, type StepInfo, type Ticked } from './pipeline';
 
 const ev = (node: string | null, kind: string, message = ''): PipelineMessage => ({ v: 1, type: 'event', run: 'r1', node, kind, message, at: '' });
 
@@ -504,4 +504,20 @@ describe('what a key is needed for', () => {
     expect(neededFor([step('vision.objects-names@1.0.0', 'Object names', ['ANTHROPIC_API_KEY'], 'vision.objects')], 'ANTHROPIC_API_KEY')).toEqual(['object names']);   // its feature not listed
     expect(neededFor(steps, 'OPENAI_API_KEY')).toEqual([]);
   });
+});
+
+test('a run shown as it ended counts every finished step as done: one the cache answered, one it was given', () => {
+  const status = { run: 'r', status: 'failed', tasks: [
+    { node: 'decode', state: 'cached', error: null }, { node: 'asr', state: 'succeeded', error: null },
+    { node: 'captions', state: 'failed', error: 'cut off' }, { node: 'objects', state: 'canceled', error: 'an upstream node failed' },
+    { node: 'gaze', state: 'pending', error: null }] };
+  const view = foldRun(['decode', 'asr', 'captions', 'objects', 'gaze'], endedAs(status));
+  expect(Object.fromEntries(Object.entries(view.nodes).map(([n, s]) => [n, s.state])))
+    .toEqual({ decode: 'cached', asr: 'succeeded', captions: 'failed', objects: 'canceled', gaze: 'waiting' });
+  expect(view.nodes.captions.message).toBe('cut off');
+  expect([view.run, view.status]).toEqual(['r', 'failed']);
+  // continued: how it ended is past, and what did not finish waits again
+  const on = foldRun(['decode', 'asr', 'captions', 'objects', 'gaze'], [...endedAs(status), { v: 1, type: 'continued' }]);
+  expect([on.run, on.status, on.nodes.decode.state, on.nodes.asr.state, on.nodes.captions.state, on.nodes.objects.state])
+    .toEqual([null, null, 'cached', 'succeeded', 'waiting', 'waiting']);
 });

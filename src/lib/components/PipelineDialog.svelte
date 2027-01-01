@@ -19,7 +19,7 @@
   import { MOST, loadApiLimit } from '../apiLimit';
   import type { SettingsSection } from './Settings.svelte';
   import { upToCent, blockers, canPick, choiceLabel, consentFor, dest, keepChoices, mustTurnOnFirst, placeTick, machineCost, unagreed, defaultFeatures, duration, FULL_GRAPH, foldRun, picked, placeLabel, placeName, placesFor,
-    featureOf, featureRows, givesOf, featureState, neededFeature, oncePerModel, stepsOf, tickFeature, untickFeature, withMoves, settingsFor, spendingCap, apiCost, totalEstimate, tooOld, machineTitle, POD, type CliKeys, type RemotePlan, type RemoteRun, type KeyStatus, type CloudStatus, type Host, type Places, type Doctor, type GraphPreset, type PipelineApi, type PipelineMessage, type Plan, type PlanNode, type SetupStatus, type SetupStep, type Settings, type Ticked } from '../pipeline';
+    featureOf, featureRows, givesOf, featureState, neededFeature, oncePerModel, stepsOf, tick, tickFeature, untickFeature, withMoves, settingsFor, spendingCap, apiCost, totalEstimate, tooOld, machineTitle, POD, type CliKeys, type RemotePlan, type RemoteRun, type KeyStatus, type CloudStatus, type Host, type Places, type Doctor, type GraphPreset, type PipelineApi, type PipelineMessage, type Plan, type PlanNode, type SetupStatus, type SetupStep, type Settings, type Ticked } from '../pipeline';
 
   let { api, visible = true, configBusy = null, onsettings, onnew, onopen, onstatus }: {
     api: PipelineApi;
@@ -79,7 +79,9 @@
   let remoteRuns = $state<RemoteRun[]>([]);
   let imported = $state<{ run: string; host: string; video: string; bundle: string }[]>([]);
 
-  const pick = $derived(plan ? picked(plan, wanted ?? defaultFeatures(plan)) : { chosen: [], neededBy: {}, only: null });
+  // a run shown again that was of the whole graph (its record lists no steps): every step, not the ones on to begin with
+  let whole = $state(false);
+  const pick = $derived(plan ? picked(plan, wanted ?? (whole ? new Set(plan.nodes.map((n) => n.id)) : defaultFeatures(plan))) : { chosen: [], neededBy: {}, only: null });
   // the plan of what will run: the features on and what they need (time, cost, consent and blockers count only these)
   const active = $derived(plan ? { ...plan, nodes: plan.nodes.filter((n) => pick.chosen.includes(n.id)) } : null);
   function toggle(id: string, on: boolean) {
@@ -384,6 +386,68 @@
     }
     catch (e) { started = false; throw e; }   // not started after all: the dialog stays usable, with the reason
   });
+  // Continue: a run that failed or was canceled is finished, its finished steps kept. Where it ran unless another
+  // machine is chosen (Run on, which is open again): on this Mac it is the same run; elsewhere a new one, given them
+  let finishOn = $state<string | null | undefined>(undefined);   // undefined: where it ran
+  // (not while the run's pod is still to be deleted: the run is brought to this Mac on the way to that, and until
+  // then nothing of it is here to continue, or to plan a continue from)
+  const canContinue = $derived(started && done && !view.imported && !!view.run && !view.podUp && (view.status === 'failed' || view.status === 'canceled'));
+  const target = $derived(finishOn === undefined ? runOn : finishOn);
+  const shownOn = $derived(canContinue ? target : runOn);
+  const pickRunOn = (host: string | null) => { if (canContinue) finishOn = host; else chooseRunOn(host); };
+  let carried = $state<string | null>(null);   // the run the one on screen carries on, elsewhere: not listed beside it
+  // what the other machine would hold, and why the run could not go on there
+  let contPlan = $state<RemotePlan | null>(null);
+  let contError = $state<string | null>(null);
+  let refused = $state<string | null>(null);   // why the last Continue did not start: the run is as it ended
+  const newestCont = latestOnly();
+  $effect(() => {
+    const run = view.run, host = target, can = canContinue;
+    contPlan = null; contError = null;
+    if (!can || !run || !host) return;
+    // (no cap given: the new run's is what the run had left of its own, which was the user's limit when it started)
+    untrack(() => newestCont(api.remoteContinuePlan(run, host, null), (r) => (contPlan = r), (e) => (contError = tooOld(e, 'continue a run on another machine'))));
+  });
+  // the steps still to run, which send only what the user turned them on to send: when the run was started (kept with
+  // a run on another machine), or here and now (a run from before that was kept, or one whose step sends more now)
+  const left = $derived(active && canContinue ? { ...active, nodes: active.nodes.filter((n) => !['succeeded', 'cached'].includes(view.nodes[n.id]?.state)) } : null);
+  const toAgree = $derived(left ? left.nodes.filter((n) => unagreed(left, ticked).includes(n.id)) : []);
+  const agree = () => { ticked = { ...ticked, ...Object.fromEntries(toAgree.map((n) => [n.id, tick(n)])) }; };
+  const carryOn = () => step('Continuing…', async () => {
+    const from = view.run!, host = target, were = { msgs, arrived, runOn, carried };
+    refused = null;
+    // refused before anything started (the consent check, a lab server's fetch, a pod's reservation: said after this
+    // call returned, by the thread it started): the run is as it ended, to try again, and why is said
+    let begun = false;
+    const on = (m: PipelineMessage) => {
+      if (m.type === 'run.created' || m.type === 'remote_started') begun = true;
+      if (m.type === 'error' && !begun) {
+        ({ msgs, arrived, runOn, carried } = were); finishOn = host; now = Date.now();
+        refused = m.problems.map((b) => b[0].toUpperCase() + b.slice(1).replace(/\.$/, '')).join('. ') + '.';
+        return;
+      }
+      arrived = [...arrived, Date.now()]; msgs = [...msgs, m];
+    };
+    const allow = consentFor(left!, ticked);
+    const choices = { graph: graph!, only: pick.only ?? [], settings: settingsFor(withDefaults(fromDefaults, settings), pick.chosen), max_cost_usd: null, uploads: allow.uploads };
+    msgs = [...msgs, { v: 1, type: 'continued' }]; arrived = [...arrived, Date.now()]; now = Date.now();
+    runOn = host; finishOn = undefined; reattached = false;
+    try {
+      if (host) { carried = from; stop = await api.remoteContinue(from, video!, host, contPlan!.uploads, allow, choices, null, host === POD ? contPlan!.pod?.reserved_usd ?? null : null, on); }
+      else stop = await api.continueRun(from, video!, allow, on);
+    } catch (e) {   // not continued after all: the run is as it ended, to try again
+      ({ msgs, arrived, runOn, carried } = were); finishOn = host;
+      throw tooOld(e, 'continue a run');
+    }
+  });
+  // a run that ended while this page was not following it, shown as it ended: to see why, and to continue it
+  const showEnded = (r: RemoteRun) => step('Reading the run…', async () => {
+    const steps = await api.runSteps(r.run);
+    video = r.video; runOn = r.host; graph = r.choices.graph; settings = r.choices.settings ?? {};
+    wanted = r.choices.only?.length ? new Set(r.choices.only) : null; whole = !wanted; ticked = r.choices.uploads ?? {}; finishOn = undefined; refused = null;
+    started = true; reattached = false; msgs = steps; arrived = steps.map(() => Date.now()); now = Date.now();
+    makePlan();
+  });
   const cancel = () => step('Canceling…', async () => { await api.cancel(view.run); });   // no id yet: its process is stopped
 
   // Run on: this Mac, a lab server (one whose pipeline coordinates runs there: perception #46 lists its `keys`), or
@@ -421,7 +485,7 @@
     }).then((f) => { if (gone) f(); else off = f; });
     return () => { gone = true; off?.(); };
   });
-  const listed = $derived(remoteRuns.filter((r) => !r.followed && r.run !== view.run));
+  const listed = $derived(remoteRuns.filter((r) => !r.followed && r.run !== view.run && r.run !== carried));
   // the server has the run (until then its code and video are on their way, and closing the app stops it)
   let reattached = $state(false);
   const startedThere = $derived(reattached || msgs.some((m) => m.type === 'remote_started'));
@@ -431,7 +495,7 @@
   // a run still going there, shown again as it was started, and followed to its end
   const show = (r: RemoteRun) => step('Reaching the run…', async () => {
     video = r.video; runOn = r.host; graph = r.choices.graph; settings = r.choices.settings ?? {};
-    wanted = r.choices.only?.length ? new Set(r.choices.only) : null; ticked = {};
+    wanted = r.choices.only?.length ? new Set(r.choices.only) : null; whole = !wanted; ticked = r.choices.uploads ?? {};
     started = true; reattached = true; msgs = []; arrived = []; now = Date.now();
     makePlan();
     const on = (m: PipelineMessage) => { arrived = [...arrived, Date.now()]; msgs = [...msgs, m]; };
@@ -521,6 +585,7 @@
         <div class="value">
           {#if video}<span class="file" title={video}>{name(video)}</span>
             <!-- a run that has ended keeps the page as it ran, its choices locked: the way out is here, where they are -->
+            {#if canContinue}<button class="primary" onclick={carryOn} disabled={!!busy || planning || toAgree.length > 0 || (!!target && !contPlan?.ok)}>{target !== runOn ? `Continue on ${target ? machineTitle(target) : here}` : 'Continue'}</button>{/if}
             {#if done}<button onclick={onnew}>New run</button>{:else}<button onclick={chooseVideo} disabled={started}>Change…</button>{/if}
           {:else}<button class="primary" onclick={chooseVideo}>Choose a video…</button>{/if}
         </div>
@@ -528,14 +593,14 @@
         <span class="label" id="runon-label">Run on</span>
         <div class="value">
           <div class="segments" role="radiogroup" aria-labelledby="runon-label">
-            <label class="segment" class:on={!runOn}><input type="radio" name="runon" checked={!runOn} disabled={started} onchange={() => chooseRunOn(null)} />{here === 'this Mac' ? 'This Mac' : 'This machine'}</label>
+            <label class="segment" class:on={!shownOn}><input type="radio" name="runon" checked={!shownOn} disabled={started && !canContinue} onchange={() => pickRunOn(null)} />{here === 'this Mac' ? 'This Mac' : 'This machine'}</label>
             {#each servers as h (h.name)}
-              <label class="segment" class:on={runOn === h.name}><input type="radio" name="runon" checked={runOn === h.name} disabled={started} onchange={() => chooseRunOn(h.name)} />{h.name}</label>
+              <label class="segment" class:on={shownOn === h.name}><input type="radio" name="runon" checked={shownOn === h.name} disabled={started && !canContinue} onchange={() => pickRunOn(h.name)} />{h.name}</label>
             {/each}
             <!-- a run shown again keeps the machine it is on, whatever its Test says now -->
-            {#if runOn && runOn !== POD && !servers.some((h) => h.name === runOn)}<label class="segment on"><input type="radio" name="runon" checked disabled />{runOn}</label>{/if}
+            {#if runOn && runOn !== POD && !servers.some((h) => h.name === runOn)}<label class="segment" class:on={shownOn === runOn}><input type="radio" name="runon" checked={shownOn === runOn} disabled={!canContinue} onchange={() => pickRunOn(runOn)} />{runOn}</label>{/if}
             {#if podOffered || runOn === POD}
-              <label class="segment" class:on={runOn === POD}><input type="radio" name="runon" checked={runOn === POD} disabled={started} onchange={() => chooseRunOn(POD)} />RunPod</label>
+              <label class="segment" class:on={shownOn === POD}><input type="radio" name="runon" checked={shownOn === POD} disabled={started && !canContinue} onchange={() => pickRunOn(POD)} />RunPod</label>
             {/if}
           </div>
         </div>
@@ -569,7 +634,7 @@
         {#each listed as r (r.run)}
           <li aria-label={name(r.video)}><span class="file" title={r.video}>{name(r.video)}</span><span class="muted">{machineTitle(r.host)}</span>
             <span class:error={r.state === 'failed' || !!r.problem}>{runText(r)}</span>
-            {#if r.state === 'failed' || r.problem}<button onclick={() => dismiss(r.run)} disabled={!!busy}>Dismiss</button>
+            {#if r.state === 'failed' || r.problem}<span class="acts">{#if r.state === 'failed'}<button onclick={() => showEnded(r)} disabled={(started && !done) || !!busy}>Show</button>{/if}<button onclick={() => dismiss(r.run)} disabled={!!busy}>Dismiss</button></span>
             {:else if r.state === 'running'}<button onclick={() => show(r)} disabled={started || !!busy}>Show</button>{/if}</li>
         {/each}
       </ul>
@@ -706,6 +771,19 @@
         reserved for up to {duration(remote.pod.deadline_s)}: ${upToCent(remote.pod.reserved_usd).toFixed(2)} at most{/if}.</p>{/if}
       {#if runOn && !started && plan && !remote && !remoteError}<p class="muted">Checking {runOnTitle}…</p>{/if}
       {#if !started}{#each failing as f (f.m)}<p class="muted">{f.title} is not offered: {f.why}. <button class="link" onclick={() => onsettings?.('compute')}>Test it in Settings</button></p>{/each}{/if}
+      {#if canContinue && !planning && toAgree.length}{@const to = [...new Set(toAgree.map((n) => dest(n)).filter(Boolean))]}
+        <p class="error">{list(titlesOf(toAgree.map((n) => n.id)))} {toAgree.length === 1 ? 'sends' : 'send'} {list([...new Set(toAgree.flatMap((n) => n.uploads ?? []))])}{to.length ? ` to ${list((to as string[]).map((t) => t.endsWith(' API') ? `the ${t}` : t))}` : ''}:
+          <button class="link" onclick={agree}>allow it for this run</button>.</p>{/if}
+      {#if canContinue && refused}<p class="error">{refused}</p>{/if}
+      {#if canContinue && target}
+        {#if contError}<p class="error">{contError}</p>
+        {:else if !contPlan}<p class="muted">Checking {machineTitle(target)}…</p>
+        {:else if !contPlan.keys_allowed && Object.keys(contPlan.keys).length}<p class="error">{list(titlesOf([...new Set(Object.values(contPlan.keys).flat())]))} cannot run on {machineTitle(target)} without your keys:
+          <button class="link" onclick={() => onsettings?.('compute')}>allow it in Settings</button>.</p>
+        {:else if !contPlan.ok}{#each contPlan.problems as b (b)}<p class="error">{b[0].toUpperCase() + b.slice(1).replace(/\.$/, '')}.</p>{/each}
+        {:else}<p class="muted">{machineTitle(target)} receives the video and what the steps made and make{#if contPlan.pod}, on a GPU
+          reserved for up to {duration(contPlan.pod.deadline_s)}: ${upToCent(contPlan.pod.reserved_usd).toFixed(2)} at most{/if}.</p>{/if}
+      {/if}
       {#if busy}<p class="muted">{busy}</p>{/if}
       {#if machinesError && !started}<p class="error">Could not list the remote servers or the cloud GPU: {machinesError}</p>{/if}
       {#if keysError && !started}<p class="error">Could not read {keysError}</p>{/if}
@@ -819,6 +897,7 @@
   .elsewhere li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, .6fr) minmax(0, 2fr) auto; gap: 12px; align-items: center;
                   padding: 6px 0; border-top: 1px solid var(--color-border-default); font-size: 13px; }
   .elsewhere li:first-child { border-top: 0; }
+  .acts { display: flex; gap: 8px; }
   .elsewhere li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .elsewhere button { padding: 3px 12px; }
   @media (max-width: 560px) { .elsewhere li { grid-template-columns: 1fr auto; } .elsewhere li > span:nth-child(3) { grid-column: 1 / -1; grid-row: 2; white-space: normal; } }

@@ -154,6 +154,8 @@ export type PipelineMessage = { v: 1 } & (
   | { type: 'run.created'; run: string; store: string }
   | { type: 'event'; run: string; node: string | null; kind: string; message: string; at: string | null }
   | { type: 'run.finished'; run: string; status: string }
+  // the page's own: Continue was pressed on the run these messages are of
+  | { type: 'continued' }
   | ({ type: 'plan' } & Plan)
   | { type: 'imported'; run: string; bundle: BundleSummary }
   | { type: 'remote_started'; run: string; host: string; started: boolean; resumed: boolean; status: string }
@@ -219,6 +221,18 @@ export interface PipelineApi {
    *  (fetched and imported once it succeeds there) or `error`. */
   remoteRun(graph: string, video: string, host: string, agreed: string[], allow: Consent, only: string[] | null, settings: Settings,
             maxCostUsd: number | null, podReservedUsd: number | null, on: (m: PipelineMessage) => void): Promise<() => void>;
+  /** How a run ended, as the messages of a run followed to its end: to show one this page did not follow. */
+  runSteps(run: string): Promise<PipelineMessage[]>;
+  /** Carry on, on this machine, a run that failed or was canceled: its finished steps keep their results, wherever they
+   *  ran, and the rest run here. `allow`: what each step left was turned on to send, which the app holds the pipeline's plan of
+   *  the run's own graph to before it starts. `on` receives its messages as `run`'s, until `imported` or `error`. */
+  continueRun(run: string, video: string, allow: Consent, on: (m: PipelineMessage) => void): Promise<() => void>;
+  /** What carrying a run on at a lab server, or on a new pod, would send it, and why it would not start. */
+  remoteContinuePlan(run: string, host: string, maxCostUsd: number | null): Promise<RemotePlan>;
+  /** Carry a run on there: a new run, given the finished steps, followed as `remoteRun`'s. `choices`: what the run
+   *  was started with, for the record it is shown again by. */
+  remoteContinue(run: string, video: string, host: string, agreed: string[], allow: Consent, choices: RemoteRun['choices'],
+                 maxCostUsd: number | null, podReservedUsd: number | null, on: (m: PipelineMessage) => void): Promise<() => void>;
   /** Follow again a run this app started on a lab server, as `remoteRun` follows one. */
   remoteAttach(run: string, on: (m: PipelineMessage) => void): Promise<() => void>;
   /** The runs this app started on lab servers and has not imported, as they are there now: one that has ended is
@@ -244,8 +258,22 @@ export interface RemotePlan { host: string; ok: boolean; problems: string[]; upl
  *  finished there and could not be imported yet), being imported, or failed (`problem`).
  *  `followed`: the run this page shows. `choices`: what Extract started it with, to show it again. */
 export interface RemoteRun { run: string; host: string; video: string; state: 'running' | 'importing' | 'failed'; problem: string | null; started_at: string;
-  choices: { graph: string; only: string[]; settings: Settings; max_cost_usd: number | null };
+  choices: { graph: string; only: string[]; settings: Settings; max_cost_usd: number | null;
+    /** what each step was turned on to send when the run was started (runs recorded before this was kept have none) */
+    uploads?: Consent['uploads'] | null };
   done?: number; total?: number; unreachable?: string; followed?: boolean }
+
+/** The pipeline's `status` of a run: how it ended, and each step. */
+export interface RunStatus { run: string; status: string; tasks: { node: string; state: string; error: string | null }[] }
+/** A run's `status` as the messages a follower of it would have had. */
+export function endedAs(s: RunStatus): PipelineMessage[] {
+  // (a step the cache answered, or one the run was given as done, finished as one that ran did: it is not left to run)
+  const kind: Record<string, string> = { succeeded: 'task.succeeded', cached: 'task.cached', failed: 'task.failed', canceled: 'task.canceled' };
+  return [{ v: 1, type: 'run.created', run: s.run, store: '' },
+    ...s.tasks.filter((t) => kind[t.state]).map((t): PipelineMessage => ({ v: 1, type: 'event', run: s.run, node: t.node, kind: kind[t.state],
+      message: t.state === 'succeeded' || t.state === 'cached' ? '' : t.error ?? '', at: null })),
+    ...(s.status === 'running' ? [] : [{ v: 1, type: 'run.finished', run: s.run, status: s.status } as PipelineMessage])];
+}
 
 export type NodeStateName = 'waiting' | 'cached' | 'running' | 'retrying' | 'succeeded' | 'failed' | 'canceled';
 export interface NodeState { state: NodeStateName; message: string }
@@ -253,21 +281,31 @@ export interface RunView {
   run: string | null; nodes: Record<string, NodeState>; status: string | null; imported: BundleSummary | null; problems: string[];
   /** the run's pod, once deleted (or not: `may_still_run` says why nothing may end it), with what it cost */
   pod: { deleted: boolean; cost_usd: number; may_still_run: string | null } | null;
+  /** a pod was made for the run and is not yet said to be deleted: the run is brought to this Mac before it is
+   *  (its fetch, or the cancel that deletes the pod), so until then there is nothing here to continue */
+  podUp: boolean;
 }
 
 const STATES: Record<string, NodeStateName> = {
   'task.started': 'running', 'task.cached': 'cached', 'task.retry': 'retrying', 'task.succeeded': 'succeeded',
   'task.failed': 'failed', 'task.canceled': 'canceled',
+  'task.given': 'succeeded',   // a run carried on elsewhere: a step the run it carries on had finished
 };
 /** The message worth showing in each state: why it failed or retries, how long it took, where it runs. */
 const KEEP = new Set<NodeStateName>(['running', 'retrying', 'succeeded', 'failed', 'canceled']);
 
 /** A run's messages folded into what the dialog shows. */
 export function foldRun(nodes: string[], msgs: PipelineMessage[]): RunView {
-  const v: RunView = { run: null, nodes: Object.fromEntries(nodes.map((n) => [n, { state: 'waiting', message: '' }])), status: null, imported: null, problems: [], pod: null };
+  const v: RunView = { run: null, nodes: Object.fromEntries(nodes.map((n) => [n, { state: 'waiting', message: '' }])), status: null, imported: null, problems: [], pod: null, podUp: false };
   for (const m of msgs) {
     switch (m.type) {
       case 'run.created': v.run = m.run; break;
+      // the run carried on (Continue): here as the same run, or elsewhere as a new one given its finished steps. How it
+      // ended is past, and every step that did not finish waits again
+      case 'continued':
+        v.run = null; v.status = null; v.problems = []; v.pod = null; v.podUp = false;
+        for (const n of Object.values(v.nodes)) if (n.state !== 'succeeded' && n.state !== 'cached') { n.state = 'waiting'; n.message = ''; }
+        break;
       case 'event': {
         const state = STATES[m.kind];
         if (m.node && state) v.nodes[m.node] = { state, message: KEEP.has(state) ? m.message : '' };
@@ -275,7 +313,8 @@ export function foldRun(nodes: string[], msgs: PipelineMessage[]): RunView {
       }
       case 'run.finished': v.status = m.status; break;
       case 'imported': v.imported = m.bundle; break;
-      case 'pod_deleted': v.pod = { deleted: m.deleted, cost_usd: m.cost_usd, may_still_run: m.may_still_run }; break;
+      case 'pod': v.podUp = true; break;
+      case 'pod_deleted': v.pod = { deleted: m.deleted, cost_usd: m.cost_usd, may_still_run: m.may_still_run }; v.podUp = false; break;
       case 'error': v.problems.push(...m.problems); break;
       case 'plan': if (!m.ok) v.problems.push('the pipeline cannot run this graph here (see the plan)'); break;
     }
@@ -643,6 +682,20 @@ export async function tauriPipeline(): Promise<PipelineApi> {
     async remoteRun(graph, video, host, agreed, allow, only, settings, maxCostUsd, podReservedUsd, on) {
       const unlisten = await listen<PipelineMessage>('pipeline', (e) => on(e.payload));   // before starting: no message is missed
       try { await invoke('pipeline_remote_run', { graph, video, host, agreed, uploads: allow.uploads, only, settings, maxCostUsd, podReservedUsd }); }
+      catch (e) { unlisten(); throw e; }
+      return unlisten;
+    },
+    runSteps: async (run) => endedAs(await invoke<RunStatus>('pipeline_run_steps', { run })),
+    async continueRun(run, video, allow, on) {
+      const unlisten = await listen<PipelineMessage>('pipeline', (e) => on(e.payload));
+      try { await invoke('pipeline_continue', { run, video, uploads: allow.uploads }); }
+      catch (e) { unlisten(); throw e; }
+      return unlisten;
+    },
+    remoteContinuePlan: (run, host, maxCostUsd) => invoke<RemotePlan>('pipeline_remote_continue_plan', { run, host, maxCostUsd }),
+    async remoteContinue(run, video, host, agreed, allow, choices, maxCostUsd, podReservedUsd, on) {
+      const unlisten = await listen<PipelineMessage>('pipeline', (e) => on(e.payload));
+      try { await invoke('pipeline_remote_continue', { run, video, host, agreed, uploads: allow.uploads, choices, maxCostUsd, podReservedUsd }); }
       catch (e) { unlisten(); throw e; }
       return unlisten;
     },

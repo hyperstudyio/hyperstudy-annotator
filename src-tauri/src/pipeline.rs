@@ -273,11 +273,25 @@ pub fn stop_for_quit(p: Option<&Pipeline>, named: Option<&str>, control: &RunCon
 /// screen showed for the features they turned on).
 pub type Uploads = std::collections::BTreeMap<String, Agreed>;
 
-#[derive(Debug, Default, Clone, serde::Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Agreed {
     pub kinds: Vec<String>,
     /// where it sends them: the hosted API (the plan's `service`) or the other machine it runs on (`upload_to`), or none
     pub service: Option<String>,
+}
+
+/// PLAN (`continue RUN --dry-run`: the run's own graph, as the pipeline's store has it) with only the steps the run
+/// still has to run: one the plan says is `done` finished, and does not run again. The steps left are held to what
+/// they were turned on to send (upload_gate), while what the finished ones sent is past. A plan that does not say
+/// which steps are done (a pipeline from before it did) is refused: nothing could be checked.
+pub fn steps_left(plan: &Value) -> Result<Value> {
+    let nodes = plan["nodes"].as_array().ok_or_else(|| Error::Bundle("the pipeline's plan lists no nodes; nothing could be checked".into()))?;
+    if nodes.iter().any(|n| !n["done"].is_boolean()) {
+        return Err(Error::Bundle("the pipeline does not say which of the run's steps are done; update hyperstudy-perception".into()));
+    }
+    let mut left = plan.clone();
+    left["nodes"] = Value::Array(nodes.iter().filter(|n| n["done"] != Value::Bool(true)).cloned().collect());
+    Ok(left)
 }
 
 /// The app's own check, against a fresh plan of what is about to run, that nothing leaves this machine beyond what the
@@ -560,6 +574,9 @@ pub fn remote_gate(rp: &Value, host: &str, agreed: &[String], api: &Uploads) -> 
     }
     let nodes = rp["nodes"].as_array().ok_or_else(|| Error::Bundle(format!("the pipeline does not say which steps would run on {host}; update hyperstudy-perception")))?;
     for n in nodes {
+        if n["done"] == Value::Bool(true) {
+            continue;   // a step the run is given as done (a run carried on there): it does not run, so sends nothing
+        }
         let (id, kinds) = (n["id"].as_str().unwrap_or_default(), n["uploads"].as_array().cloned().unwrap_or_default());
         let Some(service) = n["service"].as_str().filter(|_| !kinds.is_empty()) else { continue };   // sends nothing to an API
         let ok = api.get(id).is_some_and(|a| a.service.as_deref() == Some(service)
@@ -1340,6 +1357,33 @@ esac
         assert!(remote_gate(&with_captions, "lab", &agreed, &turned_on(&["frames", "faces"], "Anthropic API")).is_err());
         assert!(remote_gate(&with_captions, "lab", &agreed, &turned_on(&["frames", "faces", "transcript"], "OpenAI API")).is_err());
         assert!(host_name_ok("lab-2") && !host_name_ok("Lab") && !host_name_ok("runpod") && !host_name_ok("-x") && !host_name_ok(""));
+        // a run carried on there: a step it is given as done does not run, so it sends nothing to be agreed to; one
+        // that is not said to be done is held as ever
+        let given = |done: Value| { let mut v = with_captions.clone(); v["nodes"][1]["done"] = done; v };
+        assert!(remote_gate(&given(Value::Bool(true)), "lab", &agreed, &none).is_ok());
+        assert!(remote_gate(&given(Value::Bool(false)), "lab", &agreed, &none).is_err());
+        assert!(remote_gate(&given(Value::String("true".into())), "lab", &agreed, &none).is_err());
+    }
+
+    #[test]
+    fn a_run_continued_here_is_held_to_what_its_steps_left_were_turned_on_to_send() {
+        // the plan of the run's own graph, as it ended: captions failed, faces had finished
+        let plan = serde_json::json!({"nodes": [
+            {"id": "faces", "uploads": ["video"], "upload_to": "lab (SSH)", "done": true},
+            {"id": "captions", "uploads": ["frames", "transcript"], "service": "Anthropic API", "done": false},
+            {"id": "summary", "uploads": [], "done": false}]});
+        let left = steps_left(&plan).unwrap();
+        assert_eq!(left["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect::<Vec<_>>(), ["captions", "summary"]);
+        let on = |kinds: &[&str]| Uploads::from([("captions".to_string(), Agreed {
+            kinds: kinds.iter().map(|k| k.to_string()).collect(), service: Some("Anthropic API".to_string()) })]);
+        assert!(upload_gate(&left, &on(&["frames", "transcript"])).is_ok());   // faces is done: what it sent is not asked again
+        let e = upload_gate(&left, &on(&["frames"])).unwrap_err().to_string();
+        assert!(e.contains("captions would send transcript"), "{e}");   // it sends more now than it was turned on to
+        assert!(upload_gate(&left, &Uploads::new()).is_err());
+        // a plan that does not say which steps are done is not read as all of them left, or none: it is refused
+        let unsaid = serde_json::json!({"nodes": [{"id": "captions", "uploads": []}]});
+        assert!(steps_left(&unsaid).unwrap_err().to_string().contains("which of the run's steps are done"));
+        assert!(steps_left(&serde_json::json!({})).is_err());
     }
 
     #[test]

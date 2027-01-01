@@ -533,6 +533,151 @@ pub fn pipeline_run(app: AppHandle, state: State<'_, AppState>, graph: String, v
     Ok(())
 }
 
+/// Carry on, on this Mac, a run that failed or was canceled (`perception continue RUN`): the steps that finished keep
+/// their results, wherever they ran, and the rest run here. Followed as `pipeline_run` follows a run, and imported
+/// into the library once it succeeds. UPLOADS: what each step left was turned on to send, which the pipeline's plan of
+/// the run's own graph is held to before anything runs (upload_gate).
+#[tauri::command]
+pub fn pipeline_continue(app: AppHandle, state: State<'_, AppState>, run: String, video: String,
+                         uploads: Option<pipeline::Uploads>) -> Result<()> {
+    let p = pipeline(&state)?;
+    let run = pipeline::run_id(&run)?.to_string();
+    let uploads = uploads.unwrap_or_default();
+    begin_run(&state.setup, &state.running, || state.control.start())?;
+    std::thread::spawn(move || {
+        let _clear = { let app = app.clone(); pipeline::OnPanic(move || clear_run(&app)) };
+        let last = match continue_and_import(&app, &p, &run, &video, &uploads) {
+            Ok(last) => last,
+            Err(e) => Some(serde_json::json!({"v": 1, "type": "error", "problems": [e.to_string()]})),
+        };
+        clear_run(&app);
+        if let Some(last) = last {
+            let _ = app.emit("pipeline", last);
+        }
+    });
+    Ok(())
+}
+
+/// RUN in this machine's store, where a run is carried on from: a pod's run is brought here before its pod is deleted,
+/// and one that ended on a lab server is fetched from it now (what it finished, and the replies its steps kept).
+///
+/// A lab server's run is fetched each time, ended here already or not: the pipeline carries a run on only as it was
+/// last fetched (one started there again since is not continued here beside it), and a fetch is what says so. With
+/// the server out of reach, a run that ended here is left to the pipeline to decide.
+fn bring_here(state: &AppState, p: &Pipeline, run: &str) -> Result<()> {
+    let here = || ended_here(run, p.one(&["status", run], "status").map_err(|e| e.to_string())).map_err(Error::Bundle).map(|s| s.is_some());
+    let rec = crate::remote_runs::get(&state.db.lock().unwrap(), run)?;
+    match rec {
+        Some(r) if r.host != pipeline::POD && pipeline::host_name_ok(&r.host) => {
+            match p.one(&["remote", "fetch", &r.host, run], "fetched") {
+                Ok(_) => Ok(()),
+                // not fetched: said, and with the run here it is the pipeline that decides (it refuses one that
+                // was started there since it was last fetched)
+                Err(e) => {
+                    eprintln!("run {run} could not be fetched from {} before it is continued: {e}", r.host);
+                    if here().unwrap_or(false) { Ok(()) } else { Err(e) }
+                }
+            }
+        }
+        // a pod's run is carried on only once its pod is deleted (billed until then, against a reservation in the
+        // run's cap): deleted now if it is still there, which brings the run here first
+        // (only a run that has ended and is here: never a cancel of one still going on its pod)
+        Some(r) if r.host == pipeline::POD && here()? =>
+            delete_pod(p, run).map_err(|e| Error::Bundle(format!("The run's pod could not be deleted yet: {e}"))),
+        _ if here()? => Ok(()),
+        _ => Err(Error::Bundle(format!("run {run} is not on this Mac, so there is nothing of it to continue"))),
+    }
+}
+
+/// RUN, which failed or was canceled on another machine, has since been finished (continued, and imported): it is no
+/// longer listed as failed. One still listed because its pod could not be deleted stays listed until it is (a pod
+/// is billed while it exists): the listing, and Dismiss, try again.
+///
+/// And with it every run it carried on, back to the first (RUN continued a run that continued another): each is
+/// finished by this one, whoever imported it. The database is locked for one statement at a time, never across a
+/// call that locks it again (a pod's deletion is a command of its own, run with it unlocked).
+fn finished_since(state: &AppState, p: &Pipeline, run: &str) {
+    retire(&state.db, run, |pod| delete_pod(p, pod));
+}
+
+fn retire(db: &Mutex<rusqlite::Connection>, run: &str, delete_pod: impl Fn(&str) -> std::result::Result<(), String>) {
+    // (a database error leaves a run listed that was finished: said, as nothing here can do more about it)
+    let said = |what: &str, e: &dyn std::fmt::Display| eprintln!("run {run} was finished, but {what}: {e}");
+    let earlier = crate::remote_runs::chain(&db.lock().unwrap(), run).unwrap_or_else(|e| { said("the runs it carried on could not be read", &e); vec![] });
+    for run in std::iter::once(run.to_string()).chain(earlier) {
+        let got = crate::remote_runs::get(&db.lock().unwrap(), &run);
+        let r = match got {
+            Ok(Some(r)) => r,
+            Ok(None) => continue,
+            Err(e) => { said("its record could not be read", &e); continue }
+        };
+        if r.state == "imported" || (r.host == pipeline::POD && r.state == "running" && delete_pod(&run).is_err()) {
+            continue;
+        }
+        let set = crate::remote_runs::set_state(&db.lock().unwrap(), &run, "imported", None);
+        if let Err(e) = set {
+            said("it could not be marked so", &e);
+        }
+    }
+}
+
+/// How RUN ended, step by step (the pipeline's `status` of it), for Extract to show a run it did not follow to its end.
+#[tauri::command]
+pub async fn pipeline_run_steps(app: AppHandle, state: State<'_, AppState>, run: String) -> Result<Value> {
+    let p = pipeline(&state)?;
+    let run = pipeline::run_id(&run)?.to_string();
+    blocking(move || {
+        bring_here(&app.state::<AppState>(), &p, &run)?;
+        p.one(&["status", &run], "status")
+    }).await
+}
+
+fn continue_and_import(app: &AppHandle, p: &Pipeline, run: &str, video: &str, uploads: &pipeline::Uploads) -> Result<Option<Value>> {
+    let state = app.state::<AppState>();
+    bring_here(&state, p, run)?;
+    // consent is checked here too, as for a run started here, and against what will run: the pipeline's plan of the
+    // run's own graph (not of choices this page sends), and of it the steps the run still has to run, each held to
+    // what it was turned on to send
+    let plan = p.one(&["continue", run, "--dry-run"], "plan")?;
+    if plan["run"].as_str() != Some(run) {
+        return Err(Error::Bundle(format!("the pipeline answered for another run than {run}")));
+    }
+    let left = pipeline::steps_left(&plan)?;
+    pipeline::upload_gate(&left, uploads)?;
+    state.control.before_start()?;   // canceled while that ran: nothing starts
+    // as a run started here: with steps left on other machines, the Mac does not idle to sleep until the run ends
+    let mut awake = pipeline::AwakeForRun::new(pipeline::remote_places(&left));
+    // (no --allow-downloads: `continue` takes none. In the pipeline that flag gates only the plan `run` makes before
+    // it starts; nothing at run time reads it, and a continued run's steps fetch the weights they lack as its first
+    // steps did)
+    let args: &[&str] = if uploads.is_empty() { &["continue", run] } else { &["continue", run, "--allow-uploads"] };
+    let outcome = p.run_to_end_with(args, |pid| {
+        if state.control.spawned(pid) {
+            let _ = pipeline::stop_process(pid);
+        }
+    }, |o| {
+        if o["type"] == "run.created" {
+            if let Some(id) = o["run"].as_str().and_then(|r| pipeline::run_id(r).ok()) {
+                *state.running.lock().unwrap() = Some(id.to_string());
+            }
+        }
+        awake.see(o);
+        let _ = app.emit("pipeline", o);
+    })?;
+    drop(awake);   // the run has ended: its export and import are this Mac's alone
+    let Some((run, status)) = outcome else { return Ok(None) };   // refused: its objects said why
+    let run = pipeline::run_id(&run)?.to_string();
+    if status != "succeeded" {
+        return Ok(None);
+    }
+    let imported = into_library(&state, &run, video, |out| {
+        let exported = p.one(&["export", &run, "--output", &out.to_string_lossy()], "exported")?;
+        exported["path"].as_str().map(String::from).ok_or_else(|| Error::Bundle("the pipeline exported no path".into()))
+    })?;
+    finished_since(&state, p, &run);
+    Ok(Some(imported))
+}
+
 fn clear_run(app: &AppHandle) {
     let state = app.state::<AppState>();
     *state.running_on.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -651,6 +796,67 @@ pub async fn pipeline_remote_plan(state: State<'_, AppState>, graph: String, vid
     }).await
 }
 
+/// `remote continue HOST RUN`: a new run on HOST (a lab server, or a new pod) that carries on one this Mac's store has,
+/// given its finished steps. Consent for HOST to hold the video and what the steps made and make, as for a run there.
+fn remote_continue_args(host: &str, run: &str, max_cost_usd: Option<f64>) -> Result<Vec<String>> {
+    if host != pipeline::POD && !pipeline::host_name_ok(host) {
+        return Err(Error::Bundle(format!("not a lab server's name: {host:?}")));
+    }
+    let mut args = vec!["remote".to_string(), "continue".into(), host.to_string(), pipeline::run_id(run)?.to_string(),
+                        "--allow-uploads".into()];
+    args.extend(pipeline::cost_args(max_cost_usd)?);
+    Ok(args)
+}
+
+/// What carrying RUN on at HOST would send it, which steps are done, and why it would not start (its dry run).
+#[tauri::command]
+pub async fn pipeline_remote_continue_plan(app: AppHandle, state: State<'_, AppState>, run: String, host: String, max_cost_usd: Option<f64>) -> Result<Value> {
+    let p = pipeline(&state)?;
+    let args = remote_continue_args(&host, &run, max_cost_usd)?;
+    blocking(move || {
+        bring_here(&app.state::<AppState>(), &p, &run)?;
+        let mut args = if host == pipeline::POD { with_pod_reserve(&p, args, None)? } else { args };
+        args.push("--dry-run".into());
+        p.one(&args.iter().map(String::as_str).collect::<Vec<_>>(), "remote_plan")
+    }).await
+}
+
+/// Carry RUN on at HOST and follow it, as `pipeline_remote_run` starts and follows a run there: recorded before it is
+/// started, fetched and imported once it succeeds. CHOICES: what the run it carries on was started with (its graph,
+/// features and settings), for the record a later look shows it by.
+#[tauri::command]
+pub fn pipeline_remote_continue(app: AppHandle, state: State<'_, AppState>, run: String, video: String, host: String,
+                                agreed: Vec<String>, uploads: Option<pipeline::Uploads>, choices: Value,
+                                max_cost_usd: Option<f64>, pod_reserved_usd: Option<f64>) -> Result<()> {
+    let p = pipeline(&state)?;
+    let args = remote_continue_args(&host, &run, max_cost_usd)?;
+    // the new run's record says which run it carries on: whoever imports it (this follower, or a later look at the
+    // runs on other machines) finishes that one with it, and meanwhile it is not listed as a run to continue
+    let mut choices = choices;
+    match choices.as_object_mut() {
+        Some(c) => {
+            c.insert("continues".into(), pipeline::run_id(&run)?.into());
+            // the consent on record is what this start is held to (remote_gate, below), not what the page says was
+            // chosen: a later Continue of this run reads it as what was agreed
+            c.insert("uploads".into(), serde_json::to_value(uploads.clone().unwrap_or_default()).map_err(|e| Error::Bundle(e.to_string()))?);
+        }
+        None => return Err(Error::Bundle("Extract did not say what the run was started with".into())),
+    }
+    begin_run(&state.setup, &state.running, || state.control.start())?;
+    *state.running_on.lock().unwrap() = Some(host.clone());
+    std::thread::spawn(move || {
+        let _clear = { let app = app.clone(); pipeline::OnPanic(move || clear_run(&app)) };
+        let last = bring_here(&app.state::<AppState>(), &p, &run)
+            .and_then(|()| remote_run_and_import(&app, &p, &args, &host, &video, &agreed, &uploads.unwrap_or_default(), &choices, pod_reserved_usd))
+            .unwrap_or_else(|e| Some(serde_json::json!({"v": 1, "type": "error", "problems": [e.to_string()]})));
+        clear_run(&app);
+        if let Some(last) = last {
+            let _ = app.emit("pipeline", last);
+        }
+    });
+    Ok(())
+}
+
 /// A run on a pod made for it, its cap raised by what the pod reserves (its hourly price for its whole deadline, which
 /// the pipeline works out from the video's length), as a cloud GPU for one step raises it (spendingCap): the API steps
 /// keep the cap they would have here (the graph's, or the user's own limit: the page sends whichever, apiLimit.ts).
@@ -704,7 +910,8 @@ pub fn pipeline_remote_run(app: AppHandle, state: State<'_, AppState>, graph: St
     let p = pipeline(&state)?;
     let (only, settings) = (only.unwrap_or_default(), settings.unwrap_or_default());
     let args = remote_run_args(&p, &host, &graph, &video, &only, &settings, max_cost_usd)?;
-    let choices = serde_json::json!({"graph": graph, "only": only, "settings": settings, "max_cost_usd": max_cost_usd});
+    // (`uploads`: what each step was turned on to send, so a run continued after the app was closed keeps to it)
+    let choices = serde_json::json!({"graph": graph, "only": only, "settings": settings, "max_cost_usd": max_cost_usd, "uploads": uploads});
     begin_run(&state.setup, &state.running, || state.control.start())?;
     *state.running_on.lock().unwrap() = Some(host.clone());
     std::thread::spawn(move || {
@@ -754,6 +961,13 @@ fn follow(app: &AppHandle, state: &AppState, o: &Value, said: &mut Vec<String>) 
     let _ = app.emit("pipeline", o);
 }
 
+/// What a run refused there is recorded as: `failed`, listed with why. But a run that was to carry another on and
+/// never started there is put away: there is nothing of it to show or continue, and listed it would stand in the list
+/// for the run it was to carry on (remote_runs::open), which is the one to continue (the page says why it was refused).
+fn refused_state(started_there: bool, carries_a_run_on: bool) -> &'static str {
+    if carries_a_run_on && !started_there { "dismissed" } else { "failed" }
+}
+
 /// How following a run there ended: fetched and imported once it succeeded (finish_remote); refused there, or its
 /// coordinator gone, recorded failed with why; its follower here stopped (a cancel before it started there, the app
 /// quitting, a crash) canceled if the cancel recorded it so, else left running for the next look there to find.
@@ -776,7 +990,9 @@ fn ended(state: &AppState, p: &Pipeline, run: &str, host: &str, video: &str, fol
                     return Ok(None);
                 }
             }
-            crate::remote_runs::set_state(&state.db.lock().unwrap(), run, "failed", Some(&why))?;
+            let carries = crate::remote_runs::continues(&state.db.lock().unwrap(), run)?.is_some();
+            let now = refused_state(state.remote_started.load(std::sync::atomic::Ordering::SeqCst), carries);
+            crate::remote_runs::set_state(&state.db.lock().unwrap(), run, now, Some(&why))?;
             Ok(None)
         }
         Err(e) => match crate::remote_runs::get(&state.db.lock().unwrap(), run)? {
@@ -812,7 +1028,12 @@ fn finish_remote(state: &AppState, p: &Pipeline, run: &str, host: &str, video: &
                     "{} made no bundle: {}", pipeline::machine_title(host), got["bundle_problem"].as_str().unwrap_or("the run did not succeed"))))
             });
             match imported {
-                Ok(v) => { set("imported", None)?; Ok(Some(v)) }
+                Ok(v) => {
+                    set("imported", None)?;
+                    // the run it carried on is finished with it, whoever imported it
+                    finished_since(state, p, run);
+                    Ok(Some(v))
+                }
                 Err(e) => { set("running", Some(&format!("Finished on {}; not imported yet: {e}", pipeline::machine_title(host))))?; Err(e) }
             }
         }
@@ -936,6 +1157,10 @@ pub async fn pipeline_remote_runs(app: AppHandle, state: State<'_, AppState>) ->
         let open = crate::remote_runs::open(&state.db.lock().unwrap())?;
         let mut out = Vec::new();
         for r in open {
+            // as it is now, not as it was when the list was read: an earlier row's import may have finished this one
+            // (a run it carried on), and what was read then would list it again as failed
+            let now = crate::remote_runs::get(&state.db.lock().unwrap(), &r.run)?;
+            let Some(r) = now.filter(|n| matches!(n.state.as_str(), "running" | "importing" | "failed")) else { continue };
             let followed = state.running.lock().unwrap().as_deref() == Some(r.run.as_str());
             let mut row = serde_json::to_value(&r).map_err(|e| Error::Bundle(e.to_string()))?;
             let seen = if r.state != "running" || followed { None }
@@ -1086,6 +1311,45 @@ pub fn stop_on_exit(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_that_was_to_carry_one_on_and_never_started_is_put_away_not_listed_as_failed() {
+        // review of #75: listed as failed, it hid the run it was to carry on, with nothing of its own to show
+        assert_eq!(refused_state(false, true), "dismissed");
+        assert_eq!(refused_state(true, true), "failed");     // it started there: a run of its own, to continue
+        assert_eq!(refused_state(false, false), "failed");   // a new run refused: listed with why, as before
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        let (first, next) = ("20261029-120000-aaaaaa", "20261029-130000-bbbbbb");
+        crate::remote_runs::record(&conn, first, "lab", "/v/a.mp4", &serde_json::json!({})).unwrap();
+        crate::remote_runs::set_state(&conn, first, "failed", None).unwrap();
+        crate::remote_runs::record(&conn, next, "lab", "/v/a.mp4", &serde_json::json!({"continues": first})).unwrap();
+        crate::remote_runs::set_state(&conn, next, refused_state(false, true), Some("lab would not start it")).unwrap();
+        assert_eq!(crate::remote_runs::open(&conn).unwrap().into_iter().map(|r| r.run).collect::<Vec<_>>(), [first]);
+    }
+
+    #[test]
+    fn a_run_imported_finishes_every_run_it_carried_on_and_a_pod_not_yet_deleted_stays_listed() {
+        // review of #75: this locked the database while it still held it (the app froze at the first continued run
+        // imported), and retired only the nearest run of a chain
+        let db = Mutex::new(Connection::open_in_memory().unwrap());
+        crate::db::migrate(&db.lock().unwrap()).unwrap();
+        let (a, b, c) = ("20261029-120000-aaaaaa", "20261029-130000-bbbbbb", "20261029-140000-cccccc");
+        {
+            let conn = db.lock().unwrap();
+            crate::remote_runs::record(&conn, a, pipeline::POD, "/v/a.mp4", &serde_json::json!({})).unwrap();   // its pod not deleted yet
+            crate::remote_runs::record(&conn, b, "lab", "/v/a.mp4", &serde_json::json!({"continues": a})).unwrap();
+            crate::remote_runs::record(&conn, c, "lab", "/v/a.mp4", &serde_json::json!({"continues": b})).unwrap();
+            crate::remote_runs::set_state(&conn, b, "failed", None).unwrap();
+            crate::remote_runs::set_state(&conn, c, "imported", None).unwrap();
+        }
+        let state = |run: &str| crate::remote_runs::get(&db.lock().unwrap(), run).unwrap().unwrap().state;
+        retire(&db, c, |_| Err("RunPod cannot be reached".into()));
+        assert_eq!((state(a), state(b), state(c)), ("running".into(), "imported".into(), "imported".into()));
+        let asked = std::cell::RefCell::new(Vec::new());
+        retire(&db, c, |pod| { asked.borrow_mut().push(pod.to_string()); Ok(()) });
+        assert_eq!((state(a), asked.into_inner()), ("imported".into(), vec![a.to_string()]));
+    }
 
     fn idle() -> (Mutex<SetupStatus>, Mutex<Option<String>>) {
         (Mutex::new(SetupStatus { state: SetupState::Done, installed: true, ..Default::default() }), Mutex::new(None))
