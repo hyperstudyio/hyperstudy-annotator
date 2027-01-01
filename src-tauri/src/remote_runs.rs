@@ -90,7 +90,9 @@ pub fn open(conn: &Connection) -> Result<Vec<RemoteRun>> {
     for r in &rows {
         carried.extend(chain(conn, &r.run)?);
     }
-    Ok(rows.into_iter().filter(|r| !carried.contains(&r.run)).collect())
+    // only one that failed: a run still `running` there (a pod that could not be deleted yet, which is billed until
+    // it is) stays listed whatever carries it on, so the listing tries again and it can be put away
+    Ok(rows.into_iter().filter(|r| !(r.state == "failed" && carried.contains(&r.run))).collect())
 }
 
 #[cfg(test)]
@@ -152,6 +154,10 @@ mod tests {
         set_state(&conn, b, "failed", None).unwrap();
         assert_eq!(chain(&conn, c).unwrap(), [b, a]);
         assert_eq!(open(&conn).unwrap().into_iter().map(|r| r.run).collect::<Vec<_>>(), [c]);
+        // one whose pod could not be deleted yet is still `running`: listed beside the run that carries it on
+        set_state(&conn, a, "running", Some("its pod could not be deleted yet")).unwrap();
+        assert_eq!(open(&conn).unwrap().into_iter().map(|r| r.run).collect::<Vec<_>>(), [c, a]);
+        set_state(&conn, a, "failed", None).unwrap();
         // a record that names itself, or two that name each other, end it
         record(&conn, "20261029-150000-dddddd", "lab", "/v/a.mp4", &serde_json::json!({"continues": "20261029-150000-dddddd"})).unwrap();
         assert!(chain(&conn, "20261029-150000-dddddd").unwrap().is_empty());
