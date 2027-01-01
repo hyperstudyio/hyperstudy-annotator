@@ -24,10 +24,10 @@
   {fmt(o.start)}–{fmt(o.end)} · shot {(s.bundle.shotNumber(o.shot) ?? 0) + 1} · <button class="link" onclick={() => s.playback.playClip(o)}>play</button>
 </ObjectHeading>
 <div class="row which">
-  <select aria-label="Which object this is" title="Which object this is: changes this appearance only" onchange={(e) => { assign(e.currentTarget.value); e.currentTarget.blur(); }}>
+  {#if !s.readOnly}<select aria-label="Which object this is" title="Which object this is: changes this appearance only" onchange={(e) => { assign(e.currentTarget.value); e.currentTarget.blur(); }}>
     {#each s.objectIdentities as x (x)}<option value={x} selected={x === i}>{s.objName(x)}</option>{/each}
     <option value="__new">New object…</option>
-  </select>
+  </select>{/if}
   <button class="link" onclick={() => s.select('objid', i, { seek: false })}>Open {s.objName(i)}</button>
 </div>
 <Details kind="object" summary={`detected as “${o.label}”`}>

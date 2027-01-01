@@ -35,7 +35,7 @@
 {:else if (sel?.kind === 'gesture' || sel?.kind === 'facing' || sel?.kind === 'gaze')}<InspectEvent kind={sel.kind} id={sel.id} />
 {:else if sel?.kind === 'note' && s.S.notes.get(sel.id)}<InspectNote note={s.S.notes.get(sel.id)!} />
 {:else}
-  <p class="empty">Select a face on the video, or anything on the timeline, to edit it here.</p>
+  <p class="empty">Select a face on the video, or anything on the timeline, to {s.readOnly ? 'see' : 'edit'} it here.</p>
 {/if}
 
 <style>

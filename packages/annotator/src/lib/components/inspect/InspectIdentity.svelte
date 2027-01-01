@@ -20,15 +20,15 @@
 </script>
 
 <ObjectHeading identity={i}>
-  {tracks.reduce((a, o) => a + o.end - o.start, 0).toFixed(1)} s on screen ·
-  <button class="link" onclick={() => (s.renaming = `${i}@panel`)}>rename</button>
+  {tracks.reduce((a, o) => a + o.end - o.start, 0).toFixed(1)} s on screen{#if !s.readOnly} ·
+  <button class="link" onclick={() => (s.renaming = `${i}@panel`)}>rename</button>{/if}
 </ObjectHeading>
-<div class="row" style="margin-top:14px">
+{#if !s.readOnly}<div class="row" style="margin-top:14px">
   <select aria-label="Same object as" onchange={(e) => { merge(e.currentTarget.value); e.currentTarget.blur(); }}>
     <option value="">Same object as…</option>
     {#each s.objectIdentities.filter((x) => x !== i) as x (x)}<option value={x}>{s.objName(x)}</option>{/each}
   </select>
-</div>
+</div>{/if}
 {#if looked}<h3>Looked at by (estimated)</h3><div class="meta">{looked}</div>{/if}
 <h3>{plural(tracks.length, 'appearance')}</h3>
 <div class="list">

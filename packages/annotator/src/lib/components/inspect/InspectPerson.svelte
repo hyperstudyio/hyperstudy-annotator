@@ -39,7 +39,7 @@
     <h2 class="named">{#if !s.special(p)}<ColourPick id={p} colour={s.colourOf(p)} size={14} label={`${s.nameOf(p)}'s colour`} />{/if}<Name text={s.nameOf(p)} id={p} area="panel" onrename={s.special(p) ? undefined : rename} /></h2>
     <div class="meta">
       {secs.toFixed(1)} s on screen{#if s.S.names[p] && s.isMachinePerson(p)} · machine label {p.slice(7)}{/if}
-      {#if !s.special(p)} · <button class="link" onclick={() => (s.renaming = `${p}@panel`)}>rename</button>{/if}
+      {#if !s.special(p) && !s.readOnly} · <button class="link" onclick={() => (s.renaming = `${p}@panel`)}>rename</button>{/if}
     </div>
   </div>
 </div>
@@ -49,16 +49,16 @@
     <button class="link" onclick={() => s.select('face', a.id)}>track {a.id.slice(5)}</button> · <button class="link" onclick={() => s.select('face', b.id)}>track {b.id.slice(5)}</button>
   </div>
 {/each}
-{#if p === UNKNOWN}<div class="callout">Faces the clustering could not match to anyone. Open each track to assign it.</div>{/if}
+{#if p === UNKNOWN}<div class="callout">Faces the clustering could not match to anyone.{#if !s.readOnly} Open each track to assign it.{/if}</div>{/if}
 {#if p === NOT_PERSON}<div class="callout">Detections that are not a person: false detections, or faces in pictures and on screens.</div>{/if}
 {#if !s.special(p)}
   {#each sameName as q (q)}
     <div class="callout info">
-      {s.machineLabel(q)} is also named {s.nameOf(p)}. <button class="link" onclick={() => (s.lightbox = { kind: 'compare', a: p, b: q })}>Compare</button> or
-      <button class="link" onclick={async () => { await s.commit({ op: 'person.merge', from: q, into: p }); s.toast(`Merged ${s.machineLabel(q)} into ${s.nameOf(p)}`); }}>merge them</button>
+      {s.machineLabel(q)} is also named {s.nameOf(p)}. <button class="link" onclick={() => (s.lightbox = { kind: 'compare', a: p, b: q })}>Compare</button>{#if !s.readOnly} or
+      <button class="link" onclick={async () => { await s.commit({ op: 'person.merge', from: q, into: p }); s.toast(`Merged ${s.machineLabel(q)} into ${s.nameOf(p)}`); }}>merge them</button>{/if}
     </div>
   {/each}
-  <div class="row actions">
+  {#if !s.readOnly}<div class="row actions">
     <PersonSelect current={null} onpick={merge} allowSpecial={false} allowNew={false} placeholder="Same person as…" label="Same person as" />
     <button class="plain" onclick={notPerson} title="A false detection, or a face in a picture or on a screen">Not a person</button>
   </div>
@@ -75,7 +75,7 @@
         </div>
       {/each}
     </div>
-  {/if}
+  {/if}{/if}
 {/if}
 <h3>{plural(tracks.length, 'appearance')}</h3>
 <!-- each track as its face, in time order: a face that is someone else stands out among the rest -->

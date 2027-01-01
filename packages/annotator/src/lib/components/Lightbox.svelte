@@ -44,7 +44,7 @@
     <div class="box" role="dialog" aria-modal="true" tabindex="-1" bind:this={dialog}>
       {#if box.kind === 'person'}
         <h2><Swatch colour={s.colourOf(box.person)} /> {s.nameOf(box.person)} <span class="meta">{plural(tracks(box.person).length, 'track')}</span></h2>
-        <div class="meta">Every face track assigned to this person. Click one to inspect or reassign it.</div>
+        <div class="meta">Every face track assigned to this person. Click one to inspect{s.readOnly ? '' : ' or reassign'} it.</div>
         {@render grid(tracks(box.person))}
       {:else if box.kind === 'face'}
         {@const t = s.bundle.face.get(box.face)}
@@ -63,10 +63,10 @@
             </div>
           {/each}
         </div>
-        <div class="actions">
+        {#if !s.readOnly}<div class="actions">
           <button class="primary" onclick={() => same(a, b)}>Same person</button>
           <button onclick={() => different(a, b)}>Different people</button>
-        </div>
+        </div>{/if}
       {:else}
         <h2>{box.title}</h2>
         <img class="big" src={s.asset(box.src)} alt="" />

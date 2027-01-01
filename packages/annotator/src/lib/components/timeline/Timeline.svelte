@@ -280,7 +280,7 @@
   const wordKey = (utt: string, index: number) => `${utt}#${index}`;
   async function openWord(utt: string, index: number) {
     const u = s.bundle.utt.get(utt), w = u ? s.wordsOf(u)[index] : undefined, el = scroller;
-    if (!u || !w || !el) return;
+    if (!u || !w || !el || s.readOnly) return;
     // the utterance selected first, and its scrolling to it done (the effect below), so the word's is the last
     if (!s.isSel('utt', utt)) { s.select('utt', utt, { seek: false }); await tick(); }
     // in view: Tab can go on to a word scrolled out of sight
@@ -484,7 +484,7 @@
             <span class="text">{group.label}</span>
             <span class="count">{group.count}</span>
             <ModelInfo group={group.key} title={group.label} />
-            {#if group.key === 'annotations'}
+            {#if group.key === 'annotations' && !s.readOnly}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <span class="add-type" onclick={(e) => e.stopPropagation()}>
@@ -541,7 +541,7 @@
     style="left:{wordEdit.x}px; top:{wordEdit.y - 3}px; width:{Math.max(90, wordEdit.w + 24)}px; height:{wordEdit.h + 6}px"
     onkeydown={wordKeys} onblur={() => closeWord('keep')} />
 {/if}
-{#key s.noteMenu}{#if s.noteMenu}<NoteMenu id={s.noteMenu} />{/if}{/key}   <!-- one per annotation: each opens fresh -->
+{#key s.noteMenu}{#if s.noteMenu && !s.readOnly}<NoteMenu id={s.noteMenu} />{/if}{/key}   <!-- one per annotation: each opens fresh -->
 {#if (gesture?.kind === 'retime' || gesture?.kind === 'clip') && gesture.moved}
   <!-- above the pointer: annotation rows are often at the foot of the window -->
   <div class="retime-tip" style="left:{gesture.px + 12}px; top:{gesture.py - 36}px">{fmt(gesture.span.start)}–{fmt(gesture.span.end)} · {(gesture.span.end - gesture.span.start).toFixed(1)} s</div>

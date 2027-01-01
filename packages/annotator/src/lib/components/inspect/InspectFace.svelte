@@ -46,9 +46,9 @@
 <div class="head">
   {#if track.crop}<Crop path={track.crop} size="lg" label="Enlarge" onclick={() => (s.lightbox = { kind: 'face', face: track.id })} />{/if}
   <div class="who">
-    <div class="pick" title="Who this face is: changes this track only">
+    <div class="pick" title={s.readOnly ? 'Who this face is' : 'Who this face is: changes this track only'}>
       <Swatch colour={s.colourOf(p)} size={12} />
-      <PersonSelect current={p} onpick={assign} label="This face is" />
+      {#if s.readOnly}<strong>{s.nameOf(p)}</strong>{:else}<PersonSelect current={p} onpick={assign} label="This face is" />{/if}
     </div>
     <div class="meta">{fmt(track.start)}–{fmt(track.end)} · shot {(s.bundle.shotNumber(track.shot) ?? 0) + 1} · <button class="link" onclick={() => s.playback.playClip(track)}>play</button></div>
     {#if !s.special(p)}<button class="link" onclick={() => s.select('person', p, { seek: false })}>Open {s.nameOf(p)}</button>{/if}

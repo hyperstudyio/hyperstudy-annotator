@@ -18,7 +18,7 @@
   <InspectPerson person={open} />
 {:else}
 
-<div class="meta" style="margin-bottom:8px">Who face clustering found. Double-click a name to rename it.</div>
+<div class="meta" style="margin-bottom:8px">Who face clustering found.{#if !s.readOnly} Double-click a name to rename it.{/if}</div>
 <div class="list">
   {#each rows as p (p)}
     {@const crop = s.cropOf(p)}

@@ -107,17 +107,17 @@ export function buildGroups(s: Session): Group[] {
   if (b.layers.transcript) audio.push({ id: 'transcript', label: { kind: 'text', text: 'Transcript' }, bars: b.utterances.map((u) => {
     const sp = s.speakerOf(u), col = s.speakerColour(sp), text = s.uttText(u);
     return { key: u.id, start: u.start, end: u.end, text, colour: col ?? undefined, flags: [...uttFlags(u), ...flags(!col && 'neutral')],
-      title: `${fmt(u.start)} ${s.speakerName(sp)}: ${text}\nClick to select · drag onto a person's row to change the speaker`,
-      sel: { kind: 'utt', id: u.id }, drag: { utt: u.id, ghost: text } };
+      title: `${fmt(u.start)} ${s.speakerName(sp)}: ${text}${s.readOnly ? '' : "\nClick to select · drag onto a person's row to change the speaker"}`,
+      sel: { kind: 'utt', id: u.id }, ...(s.readOnly ? {} : { drag: { utt: u.id, ghost: text } }) };
   }) });
   // each word where it is spoken (as corrected: words.ts), in its speaker's colour; a click makes it the clip, a
   // double-click edits it. Only for a bundle with word times.
-  if (b.layers.transcript && b.words.length) audio.push({ id: 'words', label: { kind: 'text', text: 'Words', title: 'Each word where it is spoken · click to make it the clip · double-click to correct it (zoom in to read them)' },
+  if (b.layers.transcript && b.words.length) audio.push({ id: 'words', label: { kind: 'text', text: 'Words', title: s.readOnly ? 'Each word where it is spoken · click to make it the clip (zoom in to read them)' : 'Each word where it is spoken · click to make it the clip · double-click to correct it (zoom in to read them)' },
     bars: b.utterances.flatMap((u) => {
       const col = s.speakerColour(s.speakerOf(u)), sel = s.isSel('utt', u.id);
       return s.wordsOf(u).map((w, index): Bar => ({ key: `${u.id}#${index}`, start: w.start, end: w.end, text: w.w, colour: col ?? undefined,
-        flags: flags(sel && 'selected', !col && 'neutral'), title: `${w.w} · ${fmt(w.start)}–${fmt(w.end)}\nDouble-click to correct it`,
-        sel: { kind: 'utt', id: u.id }, clip: { start: w.start, end: w.end }, word: { utt: u.id, index } }));
+        flags: flags(sel && 'selected', !col && 'neutral'), title: `${w.w} · ${fmt(w.start)}–${fmt(w.end)}${s.readOnly ? '' : '\nDouble-click to correct it'}`,
+        sel: { kind: 'utt', id: u.id }, clip: { start: w.start, end: w.end }, ...(s.readOnly ? {} : { word: { utt: u.id, index } }) }));
     }) });
   if (audio.length) groups.push({ key: 'audio', label: 'Audio & speech', count: '', rows: audio,
     summary: b.utterances.map((u) => ({ key: u.id, start: u.start, end: u.end, colour: s.speakerColour(s.speakerOf(u)) ?? NEUTRAL, flags: [] })) });
@@ -171,8 +171,8 @@ export function buildGroups(s: Session): Group[] {
     const speechBar = (u: Utterance, colour: string): Bar => {
       const sp = s.speakerOf(u), text = s.uttText(u);
       return { key: u.id, start: u.start, end: u.end, top: 13, colour, flags: ['speech', ...uttFlags(u)], sel: { kind: 'utt', id: u.id },
-        title: `${fmt(u.start)} ${s.speakerName(sp)}${s.reviewed(u) ? ' (set by you)' : ' (predicted)'}: ${text}\nDrag to another row to change the speaker`,
-        drag: { utt: u.id, ghost: text } };
+        title: `${fmt(u.start)} ${s.speakerName(sp)}${s.reviewed(u) ? (s.readOnly ? ' (corrected)' : ' (set by you)') : ' (predicted)'}: ${text}${s.readOnly ? '' : '\nDrag to another row to change the speaker'}`,
+        ...(s.readOnly ? {} : { drag: { utt: u.id, ghost: text } }) };
     };
     const rows: Row[] = [];
     for (const p of s.people) {
@@ -260,14 +260,14 @@ export function buildGroups(s: Session): Group[] {
   const notes = [...S.notes.values()];
   const typeRows: Row[] = S.types.map((type) => {
     const mine = notes.filter((n) => n.type === type.id).sort((a, c) => a.start - c.start), r = stack(mine);
-    return { id: `type:${type.id}`, create: type.id, hint: 'drag across this row, or press A, to annotate',
+    return { id: `type:${type.id}`, ...(s.readOnly ? {} : { create: type.id, hint: 'drag across this row, or press A, to annotate' }),
       label: { kind: 'type', type: type.id, text: type.name },
-      bars: mine.map((n, k): Bar => ({ key: n.id, start: n.start, end: n.end, row: r[k], sel: { kind: 'note', id: n.id }, retime: n.id,
+      bars: mine.map((n, k): Bar => ({ key: n.id, start: n.start, end: n.end, row: r[k], sel: { kind: 'note', id: n.id }, ...(s.readOnly ? {} : { retime: n.id }),
         text: [s.hasValue(n) ? s.noteValue(n) : '', n.person ? s.nameOf(s.root(n.person)) : ''].filter(Boolean).join(' · '), colour: n.person ? s.colourOf(s.root(n.person)) : '#ce93d8',
         flags: flags(!s.hasValue(n) && 'unconfirmed', s.isSel('note', n.id) && 'selected'), title: `${type.name}: ${s.noteValue(n)}` })) };
   });
   groups.push({ key: 'annotations', label: 'Annotations', count: `${notes.length}`,
-    rows: typeRows.length ? typeRows : [{ id: 'no-types', label: { kind: 'text', text: 'No types yet' }, bars: [], hint: '+ beside Annotations adds a type: what you code, as a row of its own', hideable: false }],
+    rows: typeRows.length ? typeRows : [{ id: 'no-types', label: { kind: 'text', text: s.readOnly ? 'None' : 'No types yet' }, bars: [], hint: s.readOnly ? undefined : '+ beside Annotations adds a type: what you code, as a row of its own', hideable: false }],
     summary: notes.map((n) => ({ key: n.id, start: n.start, end: n.end, colour: '#ce93d8', flags: [] })) });
 
   return groups;

@@ -33,6 +33,16 @@ it, as `httpSource` does: plain relative segments only, as the desktop app's `bu
 - **Theme.** The colours are custom properties set on `.hs-annotator`. Override them on `.hs-annotator` itself
   (`.hs-annotator { --color-primary: … }`), not under an ancestor of the viewer: the panels it opens are on the page's
   body, outside that ancestor, and would keep the defaults. One theme per page.
+- **View-only.** A source with `readOnly: true` is shown, not edited: for a page that publishes finished annotations,
+  or a viewer who may not change them. Nothing that edits is offered (no Review tab, no new types or annotations, no
+  renaming, no drags that move or reassign, no keys that edit), and `corrections.append` and `replace` are never
+  called, so the source's store can refuse them. Selecting, playing, clips, the layout and Export all stay.
+- **Streams.** `videoUrl` can be an HLS manifest (`.m3u8`) in place of a file; it is played with hls.js, loaded only
+  when a stream is opened. For a CDN whose signed URL covers a whole folder (CloudFront's `Policy`, `Signature` and
+  `Key-Pair-Id`), give the signature as `videoStream: { query }`: it is added to the manifest's request and to each
+  segment's, and only on the manifest's own origin. The stream's origin must allow the page's (CORS), and the page's
+  content security policy must allow it in `connect-src` and `blob:` in `media-src` and `worker-src`. When the
+  signature runs out the viewer is told to reload; the host gives a fresh one with a new source.
 - **Links out.** A model's page opens through `openExternal`, a new tab by default, and only on the hosts in `OPENABLE`.
 
 Requires `svelte` ^5.53. Built with `npm run package` (svelte-package, then publint); the desktop app reads the

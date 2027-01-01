@@ -16,7 +16,11 @@
   const onScreen = $derived(type?.target === 'person' ? s.peopleDuring(n).slice(0, 6) : []);
 </script>
 
-{#if type}
+{#if type && s.readOnly}
+  <!-- view-only: what it says, and who it is about, as text -->
+  {#if s.hasValue(n)}<h3>Value</h3><p class="said">{s.noteValue(n)}</p>{/if}
+  {#if who}<h3>About</h3><p class="said"><Swatch colour={s.colourOf(who)} size={8} /> {s.nameOf(who)}</p>{/if}
+{:else if type}
   <h3>Value</h3>
   <ValueEditor {type} value={n.value} onchange={(value) => edit({ value })} />
   {#if type.kind === 'binary'}<div class="meta keys">Keys <kbd>y</kbd> <kbd>n</kbd></div>
@@ -37,6 +41,7 @@
 
 <style>
   .keys { margin-top: 6px; font-size: 12px; }
+  .said { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .people { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
   .person { display: inline-flex; align-items: center; gap: 6px; }
 </style>

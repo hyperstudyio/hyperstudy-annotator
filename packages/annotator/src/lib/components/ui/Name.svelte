@@ -7,7 +7,9 @@
   } = $props();
   const s = useSession();
   const me = $derived(`${id}@${area}`);
-  const editing = $derived(!!onrename && s.renaming === me);
+  // a view-only bundle's names are not renamed, whoever offers to
+  const can = $derived(!!onrename && !s.readOnly);
+  const editing = $derived(can && s.renaming === me);
   let input = $state<HTMLInputElement>();
 
   $effect(() => { if (editing && input) { input.focus(); input.select(); } });
@@ -26,8 +28,8 @@
     onblur={() => done(true)} onclick={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()} />
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <span class="name" class:grow class:editable={!!onrename} title={onrename ? 'Double-click to rename' : undefined}
-    ondblclick={(e) => { if (onrename) { e.stopPropagation(); s.renaming = me; } }}>{text}</span>
+  <span class="name" class:grow class:editable={can} title={can ? 'Double-click to rename' : undefined}
+    ondblclick={(e) => { if (can) { e.stopPropagation(); s.renaming = me; } }}>{text}</span>
 {/if}
 
 <style>

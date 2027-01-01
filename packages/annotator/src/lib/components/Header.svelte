@@ -22,6 +22,7 @@
   let ask = $state<{ text: string; from: string; runs: number } | null>(null);
 
   $effect(() => {
+    if (s.readOnly) return;   // nothing is imported into a view-only bundle
     source.findPrototypeCorrections().then(async (f) => {
       if (!f) return;
       try { found = { ...f, ops: await s.parseCorrections(f.text, source.lineage) }; }
@@ -40,6 +41,7 @@
     s.toast(`Imported ${plural(ops.length, 'edit')} from ${from}`);
   }
   async function importFile() {
+    if (s.readOnly) return;
     try {
       const text = await source.pickCorrectionsFile();
       if (text === null) return;
@@ -66,7 +68,7 @@
   {#if onback}<button onclick={onback}>All videos</button>{/if}
   {#if title}{@render title()}{:else}<h1>{source.title}</h1>{/if}
   <span class="gap"></span>
-  <button class="primary" onclick={exportFile} title="Save this video's annotations, with your edits applied, to a file">Export…</button>
+  <button class="primary" onclick={exportFile} title="Save this video's annotations, with {s.readOnly ? 'the' : 'your'} edits applied, to a file">Export…</button>
 </header>
 {#if pending}
   <div class="banner">

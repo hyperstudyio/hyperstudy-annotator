@@ -24,7 +24,7 @@
   $effect(() => {
     const lineage = source.lineage;
     void empty;
-    if (!lineage) return;
+    if (!lineage || s.readOnly) return;   // view-only: an earlier run's edits are not carried into it
     untrack(() => newest(s.checkCarry(lineage), (o) => (offer = o), (e) => (error = String(e))));
   });
 

@@ -6,6 +6,10 @@ import type { Unmatched } from './model/carryover';
 import type { AnnotationType, Op } from './model/corrections';
 import type { Manifest } from './types';
 
+/** An HLS stream. `query`: added to every request the stream makes to the manifest's origin (the manifest and each
+ *  segment), for a CDN whose signed URL covers a whole folder (CloudFront's `Policy`, `Signature` and `Key-Pair-Id`). */
+export interface VideoStream { query?: string }
+
 /** The op log of one bundle. Every method returns what the store holds afterwards, so the caller can tell when
  *  another writer (another browser tab) changed the log in between. */
 export interface CorrectionStore {
@@ -48,8 +52,16 @@ export interface BundleSource {
   manifest: Manifest;
   /** The bundle's identity: its manifest's sha256. */
   bundleSha256: string;
+  /** The video: a file the browser plays itself, or an HLS stream's manifest (a path ending in `.m3u8`, or any URL
+   *  when `videoStream` is given). */
   videoUrl: string | null;
+  /** `videoUrl` is an HLS stream, and how its requests are made. */
+  videoStream?: VideoStream;
   corrections: CorrectionStore;
+  /** The bundle is shown, not edited: the editor offers nothing that changes its edits and writes none. For a page
+   *  that publishes finished annotations, or a viewer who may not change them. `corrections.append` and `replace`
+   *  are then never called, so such a source's store can refuse them. */
+  readOnly?: boolean;
   /** Earlier versions of this video, when the source knows about them. */
   lineage?: Lineage;
   /** A layer file, parsed; null when the manifest lists no such layer. */

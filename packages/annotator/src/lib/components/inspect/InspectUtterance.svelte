@@ -43,10 +43,10 @@
 <div class="head">
   <Swatch colour={s.speakerColour(sp) ?? NEUTRAL} size={12} />
   <h2>{s.speakerName(sp)}</h2>
-  {#if s.uncertain(u) && !s.reviewed(u)}<span class="flag">needs review</span>{/if}
+  {#if s.uncertain(u) && !s.reviewed(u) && !s.readOnly}<span class="flag">needs review</span>{/if}
 </div>
 <div class="meta">{fmt(u.start)}–{fmt(u.end)} · shot {(s.bundle.shotNumber(u.shot) ?? 0) + 1} · <button class="link" onclick={() => s.playback.playClip(u)} title="Play it (⇧Space)">play</button></div>
-<textarea aria-label="Transcript" rows="3" value={text} onchange={(e) => { const v = e.currentTarget.value; if (v !== text) s.commit({ op: 'utterance.text', utt: u.id, text: v }); }}></textarea>
+<textarea aria-label="Transcript" rows="3" readonly={s.readOnly} value={text} onchange={(e) => { const v = e.currentTarget.value; if (v !== text) s.commit({ op: 'utterance.text', utt: u.id, text: v }); }}></textarea>
 
 <!-- who speaks: the faces on screen, most likely first, each with its key; anyone else in Other… -->
 <div class="speakers" role="group" aria-label="Who is speaking">
@@ -56,13 +56,13 @@
     {@const name = t ? s.nameOf(s.personOf(t)) : c.face}
     {@const is = sp.kind === 'face' && sp.face === c.face}
     <!-- the speaker: set by you (solid), or the prediction (dashed) -->
-    <button class="chip" class:on={is && s.reviewed(u)} class:predicted={is && !s.reviewed(u)} aria-pressed={is}
-      onclick={() => s.setSpeaker(u, choice)} title={`${name} · speaking score ${c.score.toFixed(1)}${is && !s.reviewed(u) ? ' · predicted' : ''} · key ${i + 1}`}>
+    <button class="chip" class:on={is && s.reviewed(u)} class:predicted={is && !s.reviewed(u)} aria-pressed={is} disabled={s.readOnly}
+      onclick={() => s.setSpeaker(u, choice)} title={`${name} · speaking score ${c.score.toFixed(1)}${is && !s.reviewed(u) ? ' · predicted' : ''}${s.readOnly ? '' : ` · key ${i + 1}`}`}>
       {#if t?.crop}<Crop path={t.crop} size="xs" />{:else}<Swatch colour={s.colourOf(t ? s.personOf(t) : null)} />{/if}
-      <span class="name">{name}</span><kbd>{i + 1}</kbd>
+      <span class="name">{name}</span>{#if !s.readOnly}<kbd>{i + 1}</kbd>{/if}
     </button>
   {/each}
-  <select class="other" class:on={byOther && s.reviewed(u)} aria-label="Someone else is speaking" onchange={(e) => { other(e.currentTarget.value); e.currentTarget.blur(); }}>
+  {#if !s.readOnly}<select class="other" class:on={byOther && s.reviewed(u)} aria-label="Someone else is speaking" onchange={(e) => { other(e.currentTarget.value); e.currentTarget.blur(); }}>
     <option value="" selected={!byOther}>Other…</option>
     <optgroup label="Not one person">
       <option value="multiple" selected={sp.kind === 'multiple'}>Several (m)</option>
@@ -75,10 +75,10 @@
     <optgroup label="Someone off camera">
       {#each s.people.filter((q) => !s.special(q)) as q (q)}<option value={`person=${q}`} selected={sp.kind === 'person' && s.root(sp.person) === q}>{s.nameOf(q)}</option>{/each}
     </optgroup>
-  </select>
+  </select>{/if}
 </div>
 {#if !candidates.length}<div class="meta">No face is on screen long enough to score.</div>{/if}
-{#if s.reviewed(u)}<div class="meta">Set by you · <button class="link" onclick={() => s.commit({ op: 'utterance.speaker', utt: u.id, speaker: null })}>back to the prediction</button></div>{/if}
+{#if s.reviewed(u) && !s.readOnly}<div class="meta">Set by you · <button class="link" onclick={() => s.commit({ op: 'utterance.speaker', utt: u.id, speaker: null })}>back to the prediction</button></div>{/if}
 
 <Details kind="utt" summary={glance}>
   <div class="meta">{evidence}</div>
@@ -86,6 +86,8 @@
 </Details>
 
 <style>
+  /* view-only: the chips say who speaks and are not choices, so they are not dimmed as a disabled button is */
+  .chip:disabled { opacity: 1; }
   .head { display: flex; align-items: center; gap: 8px; }
   .head h2 { margin: 0; }
   textarea { margin-top: 10px; width: 100%; }
