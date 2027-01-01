@@ -786,6 +786,13 @@ pub fn pipeline_remote_continue(app: AppHandle, state: State<'_, AppState>, run:
                                 max_cost_usd: Option<f64>, pod_reserved_usd: Option<f64>) -> Result<()> {
     let p = pipeline(&state)?;
     let args = remote_continue_args(&host, &run, max_cost_usd)?;
+    // the new run's record says which run it carries on: whoever imports it (this follower, or a later look at the
+    // runs on other machines) finishes that one with it, and meanwhile it is not listed as a run to continue
+    let mut choices = choices;
+    match choices.as_object_mut() {
+        Some(c) => { c.insert("continues".into(), pipeline::run_id(&run)?.into()); }
+        None => return Err(Error::Bundle("Extract did not say what the run was started with".into())),
+    }
     begin_run(&state.setup, &state.running, || state.control.start())?;
     *state.running_on.lock().unwrap() = Some(host.clone());
     std::thread::spawn(move || {
@@ -793,9 +800,6 @@ pub fn pipeline_remote_continue(app: AppHandle, state: State<'_, AppState>, run:
         let last = bring_here(&app.state::<AppState>(), &p, &run)
             .and_then(|()| remote_run_and_import(&app, &p, &args, &host, &video, &agreed, &uploads.unwrap_or_default(), &choices, pod_reserved_usd))
             .unwrap_or_else(|e| Some(serde_json::json!({"v": 1, "type": "error", "problems": [e.to_string()]})));
-        if last.as_ref().is_some_and(|l| l["type"] == "imported") {
-            finished_since(&app.state::<AppState>(), &p, &run);
-        }
         clear_run(&app);
         if let Some(last) = last {
             let _ = app.emit("pipeline", last);
@@ -966,7 +970,16 @@ fn finish_remote(state: &AppState, p: &Pipeline, run: &str, host: &str, video: &
                     "{} made no bundle: {}", pipeline::machine_title(host), got["bundle_problem"].as_str().unwrap_or("the run did not succeed"))))
             });
             match imported {
-                Ok(v) => { set("imported", None)?; Ok(Some(v)) }
+                Ok(v) => {
+                    set("imported", None)?;
+                    // the run it carried on is finished with it, whoever imported it
+                    if let Some(first) = crate::remote_runs::continues(&state.db.lock().unwrap(), run)? {
+                        if let Ok(first) = pipeline::run_id(&first) {
+                            finished_since(state, p, first);
+                        }
+                    }
+                    Ok(Some(v))
+                }
                 Err(e) => { set("running", Some(&format!("Finished on {}; not imported yet: {e}", pipeline::machine_title(host))))?; Err(e) }
             }
         }

@@ -55,9 +55,22 @@ pub fn get(conn: &Connection, run: &str) -> Result<Option<RemoteRun>> {
     Ok(conn.query_row(&format!("{SELECT} WHERE run = ?1"), params![run], row).optional()?)
 }
 
-/// The runs Extract lists: running there (or being imported), or failed and not put away; newest first.
+/// The run this one carries on (`remote continue`), as its record says (choices.continues): the run it was started
+/// to finish, which is finished when this one is imported.
+pub fn continues(conn: &Connection, run: &str) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT json_extract(choices, '$.continues') FROM remote_runs WHERE run = ?1", params![run],
+                      |r| r.get::<_, Option<String>>(0)).optional()?.flatten())
+}
+
+/// The runs Extract lists: running there (or being imported), or failed and not put away; newest first. A failed run
+/// that a listed run carries on is not listed beside it: it is that run that is followed, or continued if it fails
+/// too (continued from the first again, there would be two of one run, each with a pod and a bundle). Put away or
+/// canceled, the run it was to finish is listed again.
 pub fn open(conn: &Connection) -> Result<Vec<RemoteRun>> {
-    let mut stmt = conn.prepare(&format!("{SELECT} WHERE state IN ('running', 'importing', 'failed') ORDER BY started_at DESC"))?;
+    let mut stmt = conn.prepare(&format!(
+        "{SELECT} AS r WHERE state IN ('running', 'importing', 'failed') AND NOT EXISTS (
+             SELECT 1 FROM remote_runs c WHERE c.state IN ('running', 'importing', 'failed') AND json_extract(c.choices, '$.continues') = r.run)
+         ORDER BY started_at DESC"))?;
     let rows = stmt.query_map([], row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -85,6 +98,28 @@ mod tests {
         assert!(open(&conn).unwrap().is_empty());
         assert_eq!(get(&conn, "20261029-120000-aaaaaa").unwrap().unwrap().state, "imported");
         assert!(set_state(&conn, "20261029-120000-aaaaaa", "lost", None).is_err());   // not a state
+    }
+
+    #[test]
+    fn a_failed_run_is_not_listed_beside_the_run_that_carries_it_on() {
+        // review of #75: listed (and continued) a second time while the run carrying it on was still going, or after
+        // that run was imported by the listing and not by the page that started it
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        let (first, next) = ("20261029-120000-aaaaaa", "20261029-130000-bbbbbb");
+        record(&conn, first, "runpod", "/v/a.mp4", &serde_json::json!({"graph": "full.yaml"})).unwrap();
+        set_state(&conn, first, "failed", Some("Captions failed")).unwrap();
+        record(&conn, next, "lab", "/v/a.mp4", &serde_json::json!({"graph": "full.yaml", "continues": first})).unwrap();
+        let listed = |conn: &Connection| open(conn).unwrap().into_iter().map(|r| r.run).collect::<Vec<_>>();
+        assert_eq!((continues(&conn, next).unwrap().as_deref(), continues(&conn, first).unwrap()), (Some(first), None));
+        assert_eq!(listed(&conn), [next]);
+        set_state(&conn, next, "failed", Some("Captions failed")).unwrap();
+        assert_eq!(listed(&conn), [next]);            // it failed too: the one to continue
+        set_state(&conn, next, "dismissed", None).unwrap();
+        assert_eq!(listed(&conn), [first]);           // put away: the first is what there is to finish
+        set_state(&conn, next, "imported", None).unwrap();
+        set_state(&conn, first, "imported", None).unwrap();   // (as the import of the run that finished it does)
+        assert!(listed(&conn).is_empty());
     }
 
     #[test]
