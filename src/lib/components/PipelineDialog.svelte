@@ -402,6 +402,7 @@
     const run = view.run, host = target, can = canContinue;
     contPlan = null; contError = null;
     if (!can || !run || !host) return;
+    // (no cap given: the new run's is what the run had left of its own, which was the user's limit when it started)
     untrack(() => newestCont(api.remoteContinuePlan(run, host, null), (r) => (contPlan = r), (e) => (contError = tooOld(e, 'continue a run on another machine'))));
   });
   // the steps still to run, which send only what the user turned them on to send: when the run was started (kept with
@@ -418,7 +419,7 @@
     runOn = host; finishOn = undefined; reattached = false;
     try {
       if (host) { carried = from; stop = await api.remoteContinue(from, video!, host, contPlan!.uploads, allow, choices, null, host === POD ? contPlan!.pod?.reserved_usd ?? null : null, on); }
-      else stop = await api.continueRun(from, video!, Object.keys(allow.uploads).length > 0, on);
+      else stop = await api.continueRun(from, video!, graph!, choices.only.length ? choices.only : null, choices.settings, allow, on);
     } catch (e) {   // not continued after all: the run is as it ended, to try again
       ({ msgs, arrived, runOn, carried } = were); finishOn = host;
       throw tooOld(e, 'continue a run');

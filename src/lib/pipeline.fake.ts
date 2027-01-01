@@ -332,8 +332,8 @@ export function fakePipeline(stepMs = 400, { fails = false, labCaptions = false,
       return [{ v: 1, type: 'run.created', run, store: '' }, e('decode', 'task.succeeded'),
         e('faces', 'task.failed', 'CUDA out of memory'), { v: 1, type: 'run.finished', run, status: 'failed' }];
     },
-    async continueRun(run, _video, allowUploads, on) {
-      runs.push({ allow: allowUploads, places: null, maxCostUsd: null, continues: run });
+    async continueRun(run, _video, _graph, only, settings, allow, on) {
+      runs.push({ allow, places: null, maxCostUsd: null, settings, only, continues: run });
       return carryOn(on, run, null);
     },
     async remoteContinuePlan(run, host, cap) {

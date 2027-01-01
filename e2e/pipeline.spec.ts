@@ -1545,7 +1545,7 @@ test('a run that failed is continued where it was: the steps that finished are k
   await expect(dialog.getByRole('heading', { name: /^Running, 3 of 4 steps done$/ })).toBeVisible();   // none of them again
   await expect(dialog.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
   await expect(dialog.getByText('Imported into the library.')).toBeVisible({ timeout: 15_000 });
-  expect((await runs(page)).at(-1)).toMatchObject({ continues: 'demo-run', allow: true });   // captions, turned on for this run
+  expect((await runs(page)).at(-1)).toMatchObject({ continues: 'demo-run', allow: { uploads: { captions: { service: 'Anthropic API' } } } });   // captions, turned on for this run
 });
 
 test('a run that failed on its pod is continued on a new pod, or on this Mac: Run on is open again to choose', async ({ page }) => {
@@ -1595,5 +1595,5 @@ test('a step left to run sends only what it was turned on to send: a run with no
   await dialog.getByRole('button', { name: 'allow it for this run' }).click();
   await go.click();
   await expect(dialog.getByText('Imported into the library.')).toBeVisible({ timeout: 15_000 });
-  expect((await runs(page)).at(-1)).toMatchObject({ continues: '20261029-080000-bbbbbb', allow: true });
+  expect((await runs(page)).at(-1)).toMatchObject({ continues: '20261029-080000-bbbbbb', allow: { uploads: { captions: { kinds: ['frames', 'faces', 'transcript'], service: 'Anthropic API' } } } });
 });

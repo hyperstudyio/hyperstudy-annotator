@@ -224,9 +224,9 @@ export interface PipelineApi {
   /** How a run ended, as the messages of a run followed to its end: to show one this page did not follow. */
   runSteps(run: string): Promise<PipelineMessage[]>;
   /** Carry on, on this machine, a run that failed or was canceled: its finished steps keep their results, wherever they
-   *  ran, and the rest run here. `allowUploads`: the steps left that send data off this machine were turned on to
-   *  send it. `on` receives its messages as `run`'s, until `imported` or `error`. */
-  continueRun(run: string, video: string, allowUploads: boolean, on: (m: PipelineMessage) => void): Promise<() => void>;
+   *  ran, and the rest run here. `graph`, `only`, `settings`: what the run was started with; `allow`: what each step left was turned
+   *  on to send, which the app holds a fresh plan of them to before it starts. `on` receives its messages as `run`'s, until `imported` or `error`. */
+  continueRun(run: string, video: string, graph: string, only: string[] | null, settings: Settings, allow: Consent, on: (m: PipelineMessage) => void): Promise<() => void>;
   /** What carrying a run on at a lab server, or on a new pod, would send it, and why it would not start. */
   remoteContinuePlan(run: string, host: string, maxCostUsd: number | null): Promise<RemotePlan>;
   /** Carry a run on there: a new run, given the finished steps, followed as `remoteRun`'s. `choices`: what the run
@@ -681,9 +681,9 @@ export async function tauriPipeline(): Promise<PipelineApi> {
       return unlisten;
     },
     runSteps: async (run) => endedAs(await invoke<RunStatus>('pipeline_run_steps', { run })),
-    async continueRun(run, video, allowUploads, on) {
+    async continueRun(run, video, graph, only, settings, allow, on) {
       const unlisten = await listen<PipelineMessage>('pipeline', (e) => on(e.payload));
-      try { await invoke('pipeline_continue', { run, video, allowUploads }); }
+      try { await invoke('pipeline_continue', { run, video, graph, only, settings, uploads: allow.uploads }); }
       catch (e) { unlisten(); throw e; }
       return unlisten;
     },
