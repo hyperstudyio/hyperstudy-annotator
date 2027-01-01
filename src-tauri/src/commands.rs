@@ -535,20 +535,18 @@ pub fn pipeline_run(app: AppHandle, state: State<'_, AppState>, graph: String, v
 
 /// Carry on, on this Mac, a run that failed or was canceled (`perception continue RUN`): the steps that finished keep
 /// their results, wherever they ran, and the rest run here. Followed as `pipeline_run` follows a run, and imported
-/// into the library once it succeeds. GRAPH, ONLY, SETTINGS: what the run was started with, to plan it afresh; UPLOADS:
-/// what each step left was turned on to send, which that plan is held to before anything runs (upload_gate).
+/// into the library once it succeeds. UPLOADS: what each step left was turned on to send, which the pipeline's plan of
+/// the run's own graph is held to before anything runs (upload_gate).
 #[tauri::command]
-pub fn pipeline_continue(app: AppHandle, state: State<'_, AppState>, run: String, video: String, graph: String,
-                         only: Option<Vec<String>>, settings: Option<Settings>, uploads: Option<pipeline::Uploads>) -> Result<()> {
+pub fn pipeline_continue(app: AppHandle, state: State<'_, AppState>, run: String, video: String,
+                         uploads: Option<pipeline::Uploads>) -> Result<()> {
     let p = pipeline(&state)?;
     let run = pipeline::run_id(&run)?.to_string();
-    let (g, uploads) = (p.graph(&graph)?, uploads.unwrap_or_default());
-    let mut chosen = pipeline::only_args(&only.unwrap_or_default())?;
-    chosen.extend(pipeline::set_args(&settings.unwrap_or_default())?);
+    let uploads = uploads.unwrap_or_default();
     begin_run(&state.setup, &state.running, || state.control.start())?;
     std::thread::spawn(move || {
         let _clear = { let app = app.clone(); pipeline::OnPanic(move || clear_run(&app)) };
-        let last = match continue_and_import(&app, &p, &run, &video, &g, &chosen, &uploads) {
+        let last = match continue_and_import(&app, &p, &run, &video, &uploads) {
             Ok(last) => last,
             Err(e) => Some(serde_json::json!({"v": 1, "type": "error", "problems": [e.to_string()]})),
         };
@@ -598,15 +596,17 @@ pub async fn pipeline_run_steps(app: AppHandle, state: State<'_, AppState>, run:
     }).await
 }
 
-fn continue_and_import(app: &AppHandle, p: &Pipeline, run: &str, video: &str, graph: &str, chosen: &[String],
-                       uploads: &pipeline::Uploads) -> Result<Option<Value>> {
+fn continue_and_import(app: &AppHandle, p: &Pipeline, run: &str, video: &str, uploads: &pipeline::Uploads) -> Result<Option<Value>> {
     let state = app.state::<AppState>();
     bring_here(&state, p, run)?;
-    // consent is checked here too, as for a run started here: a fresh plan of the run's graph, as it was chosen, and of
-    // it the steps the run still has to run, held to what each was turned on to send
-    let (input, chosen) = (format!("video={video}"), chosen.iter().map(String::as_str).collect::<Vec<_>>());
-    let plan = p.one(&[&["plan", graph, "--input", &input][..], &chosen].concat(), "plan")?;
-    pipeline::upload_gate(&pipeline::steps_left(&plan, &p.one(&["status", run], "status")?)?, uploads)?;
+    // consent is checked here too, as for a run started here, and against what will run: the pipeline's plan of the
+    // run's own graph (not of choices this page sends), and of it the steps the run still has to run, each held to
+    // what it was turned on to send
+    let plan = p.one(&["continue", run, "--dry-run"], "plan")?;
+    if plan["run"].as_str() != Some(run) {
+        return Err(Error::Bundle(format!("the pipeline answered for another run than {run}")));
+    }
+    pipeline::upload_gate(&pipeline::steps_left(&plan)?, uploads)?;
     state.control.before_start()?;   // canceled while that ran: nothing starts
     let args: &[&str] = if uploads.is_empty() { &["continue", run] } else { &["continue", run, "--allow-uploads"] };
     let outcome = p.run_to_end_with(args, |pid| {

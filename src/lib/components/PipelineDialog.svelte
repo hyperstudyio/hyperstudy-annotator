@@ -419,7 +419,7 @@
     runOn = host; finishOn = undefined; reattached = false;
     try {
       if (host) { carried = from; stop = await api.remoteContinue(from, video!, host, contPlan!.uploads, allow, choices, null, host === POD ? contPlan!.pod?.reserved_usd ?? null : null, on); }
-      else stop = await api.continueRun(from, video!, graph!, choices.only.length ? choices.only : null, choices.settings, allow, on);
+      else stop = await api.continueRun(from, video!, allow, on);
     } catch (e) {   // not continued after all: the run is as it ended, to try again
       ({ msgs, arrived, runOn, carried } = were); finishOn = host;
       throw tooOld(e, 'continue a run');
