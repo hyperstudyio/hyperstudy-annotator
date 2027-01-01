@@ -161,6 +161,8 @@ test('a run can be stopped before the pipeline has named it (a slow first enviro
   await dialog.getByRole('button', { name: 'Cancel run' }).click();          // no run id yet
   await expect(dialog.getByText(/ended without finishing the run/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'New run' })).toBeEnabled();
+  // beside the video, in place of Change…: where the run's locked choices are
+  await expect(dialog.locator('.setup .value').first().getByRole('button')).toHaveText('New run');
 });
 
 test('another video takes back the features turned on: sending one video\'s data is not the choice to send the next\'s', async ({ page }) => {

@@ -519,7 +519,9 @@
       <div class="setup">
         <span class="label">Video</span>
         <div class="value">
-          {#if video}<span class="file" title={video}>{name(video)}</span><button onclick={chooseVideo} disabled={started}>Change…</button>
+          {#if video}<span class="file" title={video}>{name(video)}</span>
+            <!-- a run that has ended keeps the page as it ran, its choices locked: the way out is here, where they are -->
+            {#if done}<button onclick={onnew}>New run</button>{:else}<button onclick={chooseVideo} disabled={started}>Change…</button>{/if}
           {:else}<button class="primary" onclick={chooseVideo}>Choose a video…</button>{/if}
         </div>
       {#if servers.length || podOffered || runOn}
@@ -722,7 +724,6 @@
       {#if view.imported}<p>Imported into the library.</p>
       {:else if started && !done && view.status === 'succeeded'}<p class="muted">Importing into the library…</p>{/if}
     </div>
-    {#if done}<button onclick={onnew}>New run</button>{/if}
     {#if view.imported}
       <button class="primary" onclick={() => onopen(view.imported!.id)}>Open in Annotator</button>
     {:else if started && !done && view.status === 'succeeded'}
