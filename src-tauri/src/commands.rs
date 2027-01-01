@@ -560,16 +560,21 @@ pub fn pipeline_continue(app: AppHandle, state: State<'_, AppState>, run: String
 
 /// RUN in this machine's store, where a run is carried on from: a pod's run is brought here before its pod is deleted,
 /// and one that ended on a lab server is fetched from it now (what it finished, and the replies its steps kept).
+///
+/// A lab server's run is fetched each time, ended here already or not: the pipeline carries a run on only as it was
+/// last fetched (one started there again since is not continued here beside it), and a fetch is what says so. With
+/// the server out of reach, a run that ended here is left to the pipeline to decide.
 fn bring_here(state: &AppState, p: &Pipeline, run: &str) -> Result<()> {
-    if ended_here(run, p.one(&["status", run], "status").map_err(|e| e.to_string())).map_err(Error::Bundle)?.is_some() {
-        return Ok(());
-    }
+    let here = || ended_here(run, p.one(&["status", run], "status").map_err(|e| e.to_string())).map_err(Error::Bundle).map(|s| s.is_some());
     let rec = crate::remote_runs::get(&state.db.lock().unwrap(), run)?;
     match rec {
         Some(r) if r.host != pipeline::POD && pipeline::host_name_ok(&r.host) => {
-            p.one(&["remote", "fetch", &r.host, run], "fetched")?;
-            Ok(())
+            match p.one(&["remote", "fetch", &r.host, run], "fetched") {
+                Ok(_) => Ok(()),
+                Err(e) => if here().unwrap_or(false) { Ok(()) } else { Err(e) },
+            }
         }
+        _ if here()? => Ok(()),
         _ => Err(Error::Bundle(format!("run {run} is not on this Mac, so there is nothing of it to continue"))),
     }
 }
@@ -618,8 +623,11 @@ fn continue_and_import(app: &AppHandle, p: &Pipeline, run: &str, video: &str, up
     if plan["run"].as_str() != Some(run) {
         return Err(Error::Bundle(format!("the pipeline answered for another run than {run}")));
     }
-    pipeline::upload_gate(&pipeline::steps_left(&plan)?, uploads)?;
+    let left = pipeline::steps_left(&plan)?;
+    pipeline::upload_gate(&left, uploads)?;
     state.control.before_start()?;   // canceled while that ran: nothing starts
+    // as a run started here: with steps left on other machines, the Mac does not idle to sleep until the run ends
+    let mut awake = pipeline::AwakeForRun::new(pipeline::remote_places(&left));
     let args: &[&str] = if uploads.is_empty() { &["continue", run] } else { &["continue", run, "--allow-uploads"] };
     let outcome = p.run_to_end_with(args, |pid| {
         if state.control.spawned(pid) {
@@ -631,8 +639,10 @@ fn continue_and_import(app: &AppHandle, p: &Pipeline, run: &str, video: &str, up
                 *state.running.lock().unwrap() = Some(id.to_string());
             }
         }
+        awake.see(o);
         let _ = app.emit("pipeline", o);
     })?;
+    drop(awake);   // the run has ended: its export and import are this Mac's alone
     let Some((run, status)) = outcome else { return Ok(None) };   // refused: its objects said why
     let run = pipeline::run_id(&run)?.to_string();
     if status != "succeeded" {
