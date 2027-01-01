@@ -574,6 +574,11 @@ fn bring_here(state: &AppState, p: &Pipeline, run: &str) -> Result<()> {
                 Err(e) => if here().unwrap_or(false) { Ok(()) } else { Err(e) },
             }
         }
+        // a pod's run is carried on only once its pod is deleted (billed until then, against a reservation in the
+        // run's cap): deleted now if it is still there, which brings the run here first
+        // (only a run that has ended and is here: never a cancel of one still going on its pod)
+        Some(r) if r.host == pipeline::POD && here()? =>
+            delete_pod(p, run).map_err(|e| Error::Bundle(format!("The run's pod could not be deleted yet: {e}"))),
         _ if here()? => Ok(()),
         _ => Err(Error::Bundle(format!("run {run} is not on this Mac, so there is nothing of it to continue"))),
     }
