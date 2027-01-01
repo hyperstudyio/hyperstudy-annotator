@@ -1,7 +1,7 @@
 // A scripted stand-in for the pipeline, for browser mode (?pipeline-demo): the dialog's screens can be checked in a
 // browser, where Tauri is absent. The real path is tested in Rust against the real CLI (pipeline.rs).
 import { POD } from './pipeline';
-import type { CheckResult, CloudStatus, Doctor, GraphPreset, Host, KeyStatus, ModelInfo, Plan, PipelineApi, PipelineMessage, RemoteRun, SetupStatus, SetupStep, SshOverrides, StepInfo } from './pipeline';
+import type { CheckResult, CloudStatus, Doctor, GraphPreset, Host, KeyStatus, ModelInfo, Plan, PipelineApi, PipelineMessage, RemotePlan, RemoteRun, SetupStatus, SetupStep, SshOverrides, StepInfo } from './pipeline';
 import type { BundleSummary } from '@hyperstudyio/annotator';
 
 const doctor: Doctor = {
@@ -184,8 +184,8 @@ function hfCheck(token: string | undefined): CheckResult {
     models: models.map((m) => ({ ...m, access: pending && m.id.includes('dinov3') ? 'not-granted' as const : 'granted' as const, reason: null })) };
 }
 
-export function fakePipeline(stepMs = 400, { rejectRun = false, slowStart = false, noNeeds = false, oldCli = false, twoPlaces: twoPlaces_ = false, summary = false, remote: remote_ = false, machinesError = false, noCloud = false, keysError = false, missingKey = false, gated = false, hf = 'none' as 'none' | 'granted' | 'pending' | 'refused' | 'file' | 'old', hfStored = false, oldChecks = false, runpodKeyGone = false, objects = false, noPartOf = false, labRuns = false, pod = false, podLong = false, setup = 'done' as 'done' | 'installing' | 'install-failed' | 'running' | 'failed', setupMs = 1500 } = {},
-                             runs: { allow: unknown; places: unknown; maxCostUsd: number | null; settings?: unknown; only?: string[] | null; host?: string; agreed?: string[] }[] = [],
+export function fakePipeline(stepMs = 400, { fails = false, rejectRun = false, slowStart = false, noNeeds = false, oldCli = false, twoPlaces: twoPlaces_ = false, summary = false, remote: remote_ = false, machinesError = false, noCloud = false, keysError = false, missingKey = false, gated = false, hf = 'none' as 'none' | 'granted' | 'pending' | 'refused' | 'file' | 'old', hfStored = false, oldChecks = false, runpodKeyGone = false, objects = false, noPartOf = false, labRuns = false, pod = false, podLong = false, setup = 'done' as 'done' | 'installing' | 'install-failed' | 'running' | 'failed', setupMs = 1500 } = {},
+                             runs: { allow: unknown; places: unknown; maxCostUsd: number | null; settings?: unknown; only?: string[] | null; host?: string; agreed?: string[]; continues?: string }[] = [],
                              added: { name: string; dest: string; overrides?: SshOverrides }[] = []): PipelineApi {
   const step = (node: string, what: string, ok = true, message = ''): SetupStep => ({ node, what, ok, seconds: 2, message });
   let installed = setup !== 'installing' && setup !== 'install-failed';   // a first launch offline has none
@@ -212,8 +212,9 @@ export function fakePipeline(stepMs = 400, { rejectRun = false, slowStart = fals
   let listener: ((m: PipelineMessage) => void) | null = null;
   let timers: ReturnType<typeof setTimeout>[] = [];
   // the script, as --only runs it, under the run's id: from its start, or (`from`) a run already part way through
+  let failedAt = 'captions', ranOnly: string[] | null = null;   // the step a failing run failed at, and the steps it had
   const play = (on: (m: PipelineMessage) => void, only: string[] | null, run = 'demo-run', first = 0, remoteStart = false, host = 'lab') => {
-    listener = on;
+    listener = on; ranOnly = only;
     const here = new Set([...plan.nodes, ...(objects || gated ? objectsNodes : [])].map((n) => n.id));   // the steps this demo's graph has
     const ran = script.filter((m) => m.type !== 'event' || !m.node || (here.has(m.node) && (!only || only.includes(m.node))))   // as --only does
       .map((m) => 'run' in m ? { ...m, run } as PipelineMessage : m)
@@ -222,7 +223,35 @@ export function fakePipeline(stepMs = 400, { rejectRun = false, slowStart = fals
       // a pod made for the run: said once made, and deleted once the run is fetched, before its import here
       .flatMap((m) => host !== POD ? [m] : m.type === 'run.created' ? [m, { v: 1, type: 'pod', run, pod: 'pod-demo', hourly_usd: 0.59, reserved_usd: 0.84, deadline_at: 1793600000 } as PipelineMessage]
         : m.type === 'run.finished' ? [m, { v: 1, type: 'pod_deleted', run, pod: 'pod-demo', deleted: true, may_still_run: null, cost_usd: 0.31 } as PipelineMessage] : [m]);
-    timers = ran.map((m, i) => setTimeout(() => on(m), first + stepMs * (i + 1)));   // the demo's pacing
+    // `fails`: captions fails at its end (faces, in a run without captions), so what follows it is canceled and the run
+    // fails (nothing is imported)
+    const ends = (node: string) => ran.findIndex((m) => m.type === 'event' && m.node === node && m.kind === 'task.succeeded');
+    failedAt = ends('captions') < 0 ? 'faces' : 'captions';
+    const at = fails ? ends(failedAt) : -1;
+    const played = at < 0 ? ran : [...ran.slice(0, at),
+      { ...ran[at], kind: 'task.failed', message: failedAt === 'captions' ? "internal: Haiku's reply reached max_tokens: its JSON is cut off" : 'internal: CUDA out of memory' } as PipelineMessage,
+      ...[...new Set(ran.slice(at + 1).flatMap((m) => m.type === 'event' && m.node ? [m.node] : []))]
+        .map((node) => ({ v: 1, type: 'event', run, node, kind: 'task.canceled', message: 'upstream failed', at: null }) as PipelineMessage),
+      { v: 1, type: 'run.finished', run, status: 'failed' } as PipelineMessage,
+      ...ran.filter((m) => m.type === 'pod_deleted')];
+    timers = played.map((m, i) => setTimeout(() => on(m), first + stepMs * (i + 1)));   // the demo's pacing
+    return () => timers.forEach(clearTimeout);
+  };
+  // a run carried on (Continue): the steps that did not finish, here under the same id, or there in a new run that is
+  // given the finished ones (`task.given`) on a machine made or reached for it
+  const carryOn = (on: (m: PipelineMessage) => void, run: string, host: string | null) => {
+    listener = on;
+    const here = new Set([...plan.nodes, ...(objects || gated ? objectsNodes : [])].map((n) => n.id));
+    const at = script.findLastIndex((m) => m.type === 'event' && m.node === failedAt && m.kind === 'task.started');
+    const e = (node: string | null, kind: string, message = ''): PipelineMessage => ({ v: 1, type: 'event', run, node, kind, message, at: null });
+    const rest = script.slice(at).filter((m) => m.type !== 'event' || !m.node || (here.has(m.node) && (!ranOnly || ranOnly.includes(m.node)))).map((m) => 'run' in m ? { ...m, run } as PipelineMessage : m);
+    const given = [...new Set(script.slice(0, at).flatMap((m) => m.type === 'event' && m.node && here.has(m.node) ? [m.node] : []))];
+    const played: PipelineMessage[] = [{ v: 1, type: 'run.created', run, store: host ? `${host}:coordinator` : '~/.hyperstudy-perception' },
+      ...(host ? [{ v: 1, type: 'remote_started', run, host, started: true, resumed: false, status: 'running' } as PipelineMessage] : []),
+      ...(host === POD ? [{ v: 1, type: 'pod', run, pod: 'pod-demo-2', hourly_usd: 0.59, reserved_usd: 0.84, deadline_at: 1793600000 } as PipelineMessage] : []),
+      ...(host ? given.filter((n) => n !== failedAt).map((n) => e(n, 'task.given', 'done in the run this one carries on')) : [e(null, 'run.continued', failedAt)]),
+      ...rest.flatMap((m) => host === POD && m.type === 'run.finished' ? [m, { v: 1, type: 'pod_deleted', run, pod: 'pod-demo-2', deleted: true, may_still_run: null, cost_usd: 0.12 } as PipelineMessage] : [m])];
+    timers = played.map((m, i) => setTimeout(() => on(m), stepMs * (i + 1)));
     return () => timers.forEach(clearTimeout);
   };
   // `labRuns`: runs this app started on the lab server before the page opened: one still going there, one that failed.
@@ -231,7 +260,7 @@ export function fakePipeline(stepMs = 400, { rejectRun = false, slowStart = fals
   const choices = { graph: 'full.yaml', only: [], settings: {}, max_cost_usd: null };
   let labList: RemoteRun[] = labRuns ? [
     { run: '20261029-090000-aaaaaa', host: 'lab', video: labVideo(2), state: 'running', problem: null, started_at: '2026-10-29T09:00:00Z', choices, done: 4, total: 9 },
-    { run: '20261029-080000-bbbbbb', host: 'lab', video: labVideo(3), state: 'failed', problem: 'The run failed on lab', started_at: '2026-10-29T08:00:00Z', choices },
+    { run: '20261029-080000-bbbbbb', host: 'lab', video: labVideo(3), state: 'failed', problem: 'The run failed on lab', started_at: '2026-10-29T08:00:00Z', choices: { ...choices, only: ['faces'] } },
   ] : [];
   let following: string | null = null;
   const importedListeners = new Set<(m: { run: string; bundle: BundleSummary }) => void>();
@@ -291,6 +320,25 @@ export function fakePipeline(stepMs = 400, { rejectRun = false, slowStart = fals
       runs.push({ allow, places: null, maxCostUsd, settings, only, host, agreed });
       following = '20261029-120000-cccccc';
       return play(on, only, following, 0, true, host);
+    },
+    async runSteps(run) {   // the run that failed on the lab server: its face tracks ran out of memory there
+      const e = (node: string, kind: string, message = ''): PipelineMessage => ({ v: 1, type: 'event', run, node, kind, message, at: null });
+      failedAt = 'faces'; ranOnly = ['decode', 'faces'];
+      return [{ v: 1, type: 'run.created', run, store: '' }, e('decode', 'task.succeeded'),
+        e('faces', 'task.failed', 'CUDA out of memory'), { v: 1, type: 'run.finished', run, status: 'failed' }];
+    },
+    async continueRun(run, _video, on) {
+      runs.push({ allow: null, places: null, maxCostUsd: null, continues: run });
+      return carryOn(on, run, null);
+    },
+    async remoteContinuePlan(run, host, cap) {
+      const rp = await this.remotePlan('', '', host, ranOnly?.filter((n) => n === failedAt || !script.some((m) => m.type === 'event' && m.node === n)) ?? null, {}, cap);   // keys: only for steps still to run
+      return { ...rp, continues: run } as RemotePlan;
+    },
+    async remoteContinue(run, _video, host, agreed, allow, _choices, maxCostUsd, _podReservedUsd, on) {
+      runs.push({ allow, places: null, maxCostUsd, host, agreed, continues: run });
+      following = '20261029-130000-dddddd';
+      return carryOn(on, following, host);
     },
     async remoteAttach(run, on) {
       const r = labList.find((x) => x.run === run);

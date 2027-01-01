@@ -560,6 +560,9 @@ pub fn remote_gate(rp: &Value, host: &str, agreed: &[String], api: &Uploads) -> 
     }
     let nodes = rp["nodes"].as_array().ok_or_else(|| Error::Bundle(format!("the pipeline does not say which steps would run on {host}; update hyperstudy-perception")))?;
     for n in nodes {
+        if n["done"] == Value::Bool(true) {
+            continue;   // a step the run is given as done (a run carried on there): it does not run, so sends nothing
+        }
         let (id, kinds) = (n["id"].as_str().unwrap_or_default(), n["uploads"].as_array().cloned().unwrap_or_default());
         let Some(service) = n["service"].as_str().filter(|_| !kinds.is_empty()) else { continue };   // sends nothing to an API
         let ok = api.get(id).is_some_and(|a| a.service.as_deref() == Some(service)

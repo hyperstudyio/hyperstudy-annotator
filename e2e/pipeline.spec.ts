@@ -1532,3 +1532,53 @@ test('a run on RunPod says what its pod reserves, needs its yes for your keys, a
   await expect(dialog.getByText('Its pod was deleted: $0.31.')).toBeVisible({ timeout: 15_000 });
   await expect(dialog.getByText('Imported into the library.')).toBeVisible();
 });
+
+test('a run that failed is continued where it was: the steps that finished are kept, and the rest run', async ({ page }) => {
+  const dialog = await planned(page, '/?pipeline-demo=fails');
+  await dialog.getByRole('checkbox', { name: 'Run Shot captions' }).check();
+  await dialog.getByRole('button', { name: 'Start run' }).click();
+  await expect(dialog.getByRole('heading', { name: 'The run failed' })).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByRole('listitem', { name: 'captions' })).toContainText('reached max_tokens');
+  // beside New run, and the one to press
+  await expect(dialog.locator('.setup .value').first().getByRole('button')).toHaveText(['Continue', 'New run']);
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: /^Running, 3 of 4 steps done$/ })).toBeVisible();   // none of them again
+  await expect(dialog.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
+  await expect(dialog.getByText('Imported into the library.')).toBeVisible({ timeout: 15_000 });
+  expect((await runs(page)).at(-1)).toMatchObject({ continues: 'demo-run' });
+});
+
+test('a run that failed on its pod is continued on a new pod, or on this Mac: Run on is open again to choose', async ({ page }) => {
+  const dialog = await planned(page, '/?pipeline-demo=pod-fails');
+  await runOn(dialog, 'RunPod').check();
+  await dialog.getByRole('button', { name: 'Start run on RunPod' }).click();
+  await expect(dialog.getByRole('heading', { name: 'The run failed' })).toBeVisible({ timeout: 15_000 });
+  // where it was, unless another machine is chosen
+  await expect(runOn(dialog, 'RunPod')).toBeChecked();
+  await expect(runOn(dialog, 'RunPod')).toBeEnabled();
+  await expect(dialog.getByText('RunPod receives the video and what the steps made and make, on a GPU reserved for up to 1 h 25 min: $0.84 at most.')).toBeVisible();
+  await runOn(dialog, 'This Mac').check();
+  await expect(dialog.getByRole('button', { name: 'Continue on this Mac' })).toBeEnabled();
+  await expect(dialog.getByText(/receives the video/)).toHaveCount(0);
+  await runOn(dialog, 'RunPod').check();
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: /^Running on RunPod, 2 of 3 steps done$/ })).toBeVisible();   // given, not run again
+  await expect(runOn(dialog, 'RunPod')).toBeDisabled();
+  await expect(dialog.getByText('Its pod was deleted: $0.12.')).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByText('Imported into the library.')).toBeVisible();
+  expect((await runs(page)).at(-1)).toMatchObject({ continues: '20261029-120000-cccccc', host: 'runpod', agreed: ['video', 'audio', 'frames', 'faces', 'transcript'] });
+});
+
+test('a run that failed on a lab server is shown as it ended, and continued from there', async ({ page }) => {
+  await page.goto('/?pipeline-demo=lab-runs');
+  const dialog = page.getByRole('region', { name: 'Extract' });
+  const list = dialog.getByRole('region', { name: 'Runs on other machines' });
+  await list.getByRole('listitem', { name: 'ooo_clip3.mp4' }).getByRole('button', { name: 'Show' }).click();
+  await expect(dialog.getByRole('heading', { name: 'The run failed' })).toBeVisible();
+  await expect(dialog.getByRole('listitem', { name: 'faces' })).toContainText('CUDA out of memory');
+  await expect(runOn(dialog, 'lab')).toBeChecked();
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: /^Running on lab, 1 of 2 steps done$/ })).toBeVisible();
+  await expect(dialog.getByText('Imported into the library.')).toBeVisible({ timeout: 15_000 });
+  expect((await runs(page)).at(-1)).toMatchObject({ continues: '20261029-080000-bbbbbb', host: 'lab' });
+});

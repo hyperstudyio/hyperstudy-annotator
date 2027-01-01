@@ -533,6 +533,85 @@ pub fn pipeline_run(app: AppHandle, state: State<'_, AppState>, graph: String, v
     Ok(())
 }
 
+/// Carry on, on this Mac, a run that failed or was canceled (`perception continue RUN`): the steps that finished keep
+/// their results, wherever they ran, and the rest run here. Followed as `pipeline_run` follows a run, and imported
+/// into the library once it succeeds. The run keeps the consent it was started with: it is the same steps.
+#[tauri::command]
+pub fn pipeline_continue(app: AppHandle, state: State<'_, AppState>, run: String, video: String) -> Result<()> {
+    let p = pipeline(&state)?;
+    let run = pipeline::run_id(&run)?.to_string();
+    begin_run(&state.setup, &state.running, || state.control.start())?;
+    std::thread::spawn(move || {
+        let _clear = { let app = app.clone(); pipeline::OnPanic(move || clear_run(&app)) };
+        let last = match continue_and_import(&app, &p, &run, &video) {
+            Ok(last) => last,
+            Err(e) => Some(serde_json::json!({"v": 1, "type": "error", "problems": [e.to_string()]})),
+        };
+        clear_run(&app);
+        if let Some(last) = last {
+            let _ = app.emit("pipeline", last);
+        }
+    });
+    Ok(())
+}
+
+/// RUN in this machine's store, where a run is carried on from: a pod's run is brought here before its pod is deleted,
+/// and one that ended on a lab server is fetched from it now (what it finished, and the replies its steps kept).
+fn bring_here(state: &AppState, p: &Pipeline, run: &str) -> Result<()> {
+    if ended_here(run, p.one(&["status", run], "status").map_err(|e| e.to_string())).map_err(Error::Bundle)?.is_some() {
+        return Ok(());
+    }
+    let rec = crate::remote_runs::get(&state.db.lock().unwrap(), run)?;
+    match rec {
+        Some(r) if r.host != pipeline::POD && pipeline::host_name_ok(&r.host) => {
+            p.one(&["remote", "fetch", &r.host, run], "fetched")?;
+            Ok(())
+        }
+        _ => Err(Error::Bundle(format!("run {run} is not on this Mac, so there is nothing of it to continue"))),
+    }
+}
+
+/// How RUN ended, step by step (the pipeline's `status` of it), for Extract to show a run it did not follow to its end.
+#[tauri::command]
+pub async fn pipeline_run_steps(app: AppHandle, state: State<'_, AppState>, run: String) -> Result<Value> {
+    let p = pipeline(&state)?;
+    let run = pipeline::run_id(&run)?.to_string();
+    blocking(move || {
+        bring_here(&app.state::<AppState>(), &p, &run)?;
+        p.one(&["status", &run], "status")
+    }).await
+}
+
+fn continue_and_import(app: &AppHandle, p: &Pipeline, run: &str, video: &str) -> Result<Option<Value>> {
+    let state = app.state::<AppState>();
+    state.control.before_start()?;   // canceled before it began: nothing starts
+    bring_here(&state, p, run)?;
+    // the steps are the ones the run was started with, each turned on then to send what it sends
+    let outcome = p.run_to_end_with(&["continue", run, "--allow-uploads"], |pid| {
+        if state.control.spawned(pid) {
+            let _ = pipeline::stop_process(pid);
+        }
+    }, |o| {
+        if o["type"] == "run.created" {
+            if let Some(id) = o["run"].as_str().and_then(|r| pipeline::run_id(r).ok()) {
+                *state.running.lock().unwrap() = Some(id.to_string());
+            }
+        }
+        let _ = app.emit("pipeline", o);
+    })?;
+    let Some((run, status)) = outcome else { return Ok(None) };   // refused: its objects said why
+    let run = pipeline::run_id(&run)?.to_string();
+    if status != "succeeded" {
+        return Ok(None);
+    }
+    let imported = into_library(&state, &run, video, |out| {
+        let exported = p.one(&["export", &run, "--output", &out.to_string_lossy()], "exported")?;
+        exported["path"].as_str().map(String::from).ok_or_else(|| Error::Bundle("the pipeline exported no path".into()))
+    })?;
+    crate::remote_runs::set_state(&state.db.lock().unwrap(), &run, "imported", None)?;   // a run started elsewhere: no longer listed as failed
+    Ok(Some(imported))
+}
+
 fn clear_run(app: &AppHandle) {
     let state = app.state::<AppState>();
     *state.running_on.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -649,6 +728,59 @@ pub async fn pipeline_remote_plan(state: State<'_, AppState>, graph: String, vid
         args.push("--dry-run".into());
         p.one(&args.iter().map(String::as_str).collect::<Vec<_>>(), "remote_plan")
     }).await
+}
+
+/// `remote continue HOST RUN`: a new run on HOST (a lab server, or a new pod) that carries on one this Mac's store has,
+/// given its finished steps. Consent for HOST to hold the video and what the steps made and make, as for a run there.
+fn remote_continue_args(host: &str, run: &str, max_cost_usd: Option<f64>) -> Result<Vec<String>> {
+    if host != pipeline::POD && !pipeline::host_name_ok(host) {
+        return Err(Error::Bundle(format!("not a lab server's name: {host:?}")));
+    }
+    let mut args = vec!["remote".to_string(), "continue".into(), host.to_string(), pipeline::run_id(run)?.to_string(),
+                        "--allow-uploads".into()];
+    args.extend(pipeline::cost_args(max_cost_usd)?);
+    Ok(args)
+}
+
+/// What carrying RUN on at HOST would send it, which steps are done, and why it would not start (its dry run).
+#[tauri::command]
+pub async fn pipeline_remote_continue_plan(app: AppHandle, state: State<'_, AppState>, run: String, host: String, max_cost_usd: Option<f64>) -> Result<Value> {
+    let p = pipeline(&state)?;
+    let args = remote_continue_args(&host, &run, max_cost_usd)?;
+    blocking(move || {
+        bring_here(&app.state::<AppState>(), &p, &run)?;
+        let mut args = if host == pipeline::POD { with_pod_reserve(&p, args, None)? } else { args };
+        args.push("--dry-run".into());
+        p.one(&args.iter().map(String::as_str).collect::<Vec<_>>(), "remote_plan")
+    }).await
+}
+
+/// Carry RUN on at HOST and follow it, as `pipeline_remote_run` starts and follows a run there: recorded before it is
+/// started, fetched and imported once it succeeds. CHOICES: what the run it carries on was started with (its graph,
+/// features and settings), for the record a later look shows it by.
+#[tauri::command]
+pub fn pipeline_remote_continue(app: AppHandle, state: State<'_, AppState>, run: String, video: String, host: String,
+                                agreed: Vec<String>, uploads: Option<pipeline::Uploads>, choices: Value,
+                                max_cost_usd: Option<f64>, pod_reserved_usd: Option<f64>) -> Result<()> {
+    let p = pipeline(&state)?;
+    let args = remote_continue_args(&host, &run, max_cost_usd)?;
+    begin_run(&state.setup, &state.running, || state.control.start())?;
+    *state.running_on.lock().unwrap() = Some(host.clone());
+    std::thread::spawn(move || {
+        let _clear = { let app = app.clone(); pipeline::OnPanic(move || clear_run(&app)) };
+        let last = bring_here(&app.state::<AppState>(), &p, &run)
+            .and_then(|()| remote_run_and_import(&app, &p, &args, &host, &video, &agreed, &uploads.unwrap_or_default(), &choices, pod_reserved_usd))
+            .unwrap_or_else(|e| Some(serde_json::json!({"v": 1, "type": "error", "problems": [e.to_string()]})));
+        if last.as_ref().is_some_and(|l| l["type"] == "imported") {
+            // the run it carried on is finished in this one: no longer listed as failed
+            let _ = crate::remote_runs::set_state(&app.state::<AppState>().db.lock().unwrap(), &run, "imported", None);
+        }
+        clear_run(&app);
+        if let Some(last) = last {
+            let _ = app.emit("pipeline", last);
+        }
+    });
+    Ok(())
 }
 
 /// A run on a pod made for it, its cap raised by what the pod reserves (its hourly price for its whole deadline, which
