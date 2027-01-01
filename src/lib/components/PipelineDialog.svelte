@@ -79,7 +79,9 @@
   let remoteRuns = $state<RemoteRun[]>([]);
   let imported = $state<{ run: string; host: string; video: string; bundle: string }[]>([]);
 
-  const pick = $derived(plan ? picked(plan, wanted ?? defaultFeatures(plan)) : { chosen: [], neededBy: {}, only: null });
+  // a run shown again that was of the whole graph (its record lists no steps): every step, not the ones on to begin with
+  let whole = $state(false);
+  const pick = $derived(plan ? picked(plan, wanted ?? (whole ? new Set(plan.nodes.map((n) => n.id)) : defaultFeatures(plan))) : { chosen: [], neededBy: {}, only: null });
   // the plan of what will run: the features on and what they need (time, cost, consent and blockers count only these)
   const active = $derived(plan ? { ...plan, nodes: plan.nodes.filter((n) => pick.chosen.includes(n.id)) } : null);
   function toggle(id: string, on: boolean) {
@@ -402,18 +404,21 @@
     if (!can || !run || !host) return;
     untrack(() => newestCont(api.remoteContinuePlan(run, host, null), (r) => (contPlan = r), (e) => (contError = tooOld(e, 'continue a run on another machine'))));
   });
+  // the steps still to run, which send only what the user turned them on to send: when the run was started (kept with
+  // a run on another machine), or here and now (a run from before that was kept, or one whose step sends more now)
+  const left = $derived(active && canContinue ? { ...active, nodes: active.nodes.filter((n) => !['succeeded', 'cached'].includes(view.nodes[n.id]?.state)) } : null);
+  const toAgree = $derived(left ? left.nodes.filter((n) => unagreed(left, ticked).includes(n.id)) : []);
+  const agree = () => { ticked = { ...ticked, ...Object.fromEntries(toAgree.map((n) => [n.id, tick(n)])) }; };
   const carryOn = () => step('Continuing…', async () => {
     const from = view.run!, host = target, were = { msgs, arrived, runOn, carried };
     const on = (m: PipelineMessage) => { arrived = [...arrived, Date.now()]; msgs = [...msgs, m]; };
-    // the steps still to run are the ones this run was started with, each agreed to then: what they send, they may send
-    const left = { ...active!, nodes: active!.nodes.filter((n) => !['succeeded', 'cached'].includes(view.nodes[n.id]?.state)) };
-    const allow = consentFor(left, Object.fromEntries(left.nodes.map((n) => [n.id, tick(n)])));
-    const choices = { graph: graph!, only: pick.only ?? [], settings: settingsFor(withDefaults(fromDefaults, settings), pick.chosen), max_cost_usd: null };
+    const allow = consentFor(left!, ticked);
+    const choices = { graph: graph!, only: pick.only ?? [], settings: settingsFor(withDefaults(fromDefaults, settings), pick.chosen), max_cost_usd: null, uploads: allow.uploads };
     msgs = [...msgs, { v: 1, type: 'continued' }]; arrived = [...arrived, Date.now()]; now = Date.now();
     runOn = host; finishOn = undefined; reattached = false;
     try {
       if (host) { carried = from; stop = await api.remoteContinue(from, video!, host, contPlan!.uploads, allow, choices, null, host === POD ? contPlan!.pod?.reserved_usd ?? null : null, on); }
-      else stop = await api.continueRun(from, video!, on);
+      else stop = await api.continueRun(from, video!, Object.keys(allow.uploads).length > 0, on);
     } catch (e) {   // not continued after all: the run is as it ended, to try again
       ({ msgs, arrived, runOn, carried } = were); finishOn = host;
       throw tooOld(e, 'continue a run');
@@ -423,7 +428,7 @@
   const showEnded = (r: RemoteRun) => step('Reading the run…', async () => {
     const steps = await api.runSteps(r.run);
     video = r.video; runOn = r.host; graph = r.choices.graph; settings = r.choices.settings ?? {};
-    wanted = r.choices.only?.length ? new Set(r.choices.only) : null; ticked = {}; finishOn = undefined;
+    wanted = r.choices.only?.length ? new Set(r.choices.only) : null; whole = !wanted; ticked = r.choices.uploads ?? {}; finishOn = undefined;
     started = true; reattached = false; msgs = steps; arrived = steps.map(() => Date.now()); now = Date.now();
     makePlan();
   });
@@ -474,7 +479,7 @@
   // a run still going there, shown again as it was started, and followed to its end
   const show = (r: RemoteRun) => step('Reaching the run…', async () => {
     video = r.video; runOn = r.host; graph = r.choices.graph; settings = r.choices.settings ?? {};
-    wanted = r.choices.only?.length ? new Set(r.choices.only) : null; ticked = {};
+    wanted = r.choices.only?.length ? new Set(r.choices.only) : null; whole = !wanted; ticked = r.choices.uploads ?? {};
     started = true; reattached = true; msgs = []; arrived = []; now = Date.now();
     makePlan();
     const on = (m: PipelineMessage) => { arrived = [...arrived, Date.now()]; msgs = [...msgs, m]; };
@@ -564,7 +569,7 @@
         <div class="value">
           {#if video}<span class="file" title={video}>{name(video)}</span>
             <!-- a run that has ended keeps the page as it ran, its choices locked: the way out is here, where they are -->
-            {#if canContinue}<button class="primary" onclick={carryOn} disabled={!!busy || (!!target && !contPlan?.ok)}>{target !== runOn ? `Continue on ${target ? machineTitle(target) : here}` : 'Continue'}</button>{/if}
+            {#if canContinue}<button class="primary" onclick={carryOn} disabled={!!busy || planning || toAgree.length > 0 || (!!target && !contPlan?.ok)}>{target !== runOn ? `Continue on ${target ? machineTitle(target) : here}` : 'Continue'}</button>{/if}
             {#if done}<button onclick={onnew}>New run</button>{:else}<button onclick={chooseVideo} disabled={started}>Change…</button>{/if}
           {:else}<button class="primary" onclick={chooseVideo}>Choose a video…</button>{/if}
         </div>
@@ -750,6 +755,9 @@
         reserved for up to {duration(remote.pod.deadline_s)}: ${upToCent(remote.pod.reserved_usd).toFixed(2)} at most{/if}.</p>{/if}
       {#if runOn && !started && plan && !remote && !remoteError}<p class="muted">Checking {runOnTitle}…</p>{/if}
       {#if !started}{#each failing as f (f.m)}<p class="muted">{f.title} is not offered: {f.why}. <button class="link" onclick={() => onsettings?.('compute')}>Test it in Settings</button></p>{/each}{/if}
+      {#if canContinue && !planning && toAgree.length}{@const to = [...new Set(toAgree.map((n) => dest(n)).filter(Boolean))]}
+        <p class="error">{list(titlesOf(toAgree.map((n) => n.id)))} {toAgree.length === 1 ? 'sends' : 'send'} {list([...new Set(toAgree.flatMap((n) => n.uploads ?? []))])}{to.length ? ` to ${list((to as string[]).map((t) => t.endsWith(' API') ? `the ${t}` : t))}` : ''}:
+          <button class="link" onclick={agree}>allow it for this run</button>.</p>{/if}
       {#if canContinue && target}
         {#if contError}<p class="error">{contError}</p>
         {:else if !contPlan}<p class="muted">Checking {machineTitle(target)}…</p>

@@ -184,7 +184,7 @@ function hfCheck(token: string | undefined): CheckResult {
     models: models.map((m) => ({ ...m, access: pending && m.id.includes('dinov3') ? 'not-granted' as const : 'granted' as const, reason: null })) };
 }
 
-export function fakePipeline(stepMs = 400, { fails = false, rejectRun = false, slowStart = false, noNeeds = false, oldCli = false, twoPlaces: twoPlaces_ = false, summary = false, remote: remote_ = false, machinesError = false, noCloud = false, keysError = false, missingKey = false, gated = false, hf = 'none' as 'none' | 'granted' | 'pending' | 'refused' | 'file' | 'old', hfStored = false, oldChecks = false, runpodKeyGone = false, objects = false, noPartOf = false, labRuns = false, pod = false, podLong = false, setup = 'done' as 'done' | 'installing' | 'install-failed' | 'running' | 'failed', setupMs = 1500 } = {},
+export function fakePipeline(stepMs = 400, { fails = false, labCaptions = false, rejectRun = false, slowStart = false, noNeeds = false, oldCli = false, twoPlaces: twoPlaces_ = false, summary = false, remote: remote_ = false, machinesError = false, noCloud = false, keysError = false, missingKey = false, gated = false, hf = 'none' as 'none' | 'granted' | 'pending' | 'refused' | 'file' | 'old', hfStored = false, oldChecks = false, runpodKeyGone = false, objects = false, noPartOf = false, labRuns = false, pod = false, podLong = false, setup = 'done' as 'done' | 'installing' | 'install-failed' | 'running' | 'failed', setupMs = 1500 } = {},
                              runs: { allow: unknown; places: unknown; maxCostUsd: number | null; settings?: unknown; only?: string[] | null; host?: string; agreed?: string[]; continues?: string }[] = [],
                              added: { name: string; dest: string; overrides?: SshOverrides }[] = []): PipelineApi {
   const step = (node: string, what: string, ok = true, message = ''): SetupStep => ({ node, what, ok, seconds: 2, message });
@@ -242,7 +242,7 @@ export function fakePipeline(stepMs = 400, { fails = false, rejectRun = false, s
   const carryOn = (on: (m: PipelineMessage) => void, run: string, host: string | null) => {
     listener = on;
     const here = new Set([...plan.nodes, ...(objects || gated ? objectsNodes : [])].map((n) => n.id));
-    const at = script.findLastIndex((m) => m.type === 'event' && m.node === failedAt && m.kind === 'task.started');
+    const at = script.map((m) => m.type === 'event' && m.node === failedAt && m.kind === 'task.started').lastIndexOf(true);
     const e = (node: string | null, kind: string, message = ''): PipelineMessage => ({ v: 1, type: 'event', run, node, kind, message, at: null });
     const rest = script.slice(at).filter((m) => m.type !== 'event' || !m.node || (here.has(m.node) && (!ranOnly || ranOnly.includes(m.node)))).map((m) => 'run' in m ? { ...m, run } as PipelineMessage : m);
     const given = [...new Set(script.slice(0, at).flatMap((m) => m.type === 'event' && m.node && here.has(m.node) ? [m.node] : []))];
@@ -260,7 +260,7 @@ export function fakePipeline(stepMs = 400, { fails = false, rejectRun = false, s
   const choices = { graph: 'full.yaml', only: [], settings: {}, max_cost_usd: null };
   let labList: RemoteRun[] = labRuns ? [
     { run: '20261029-090000-aaaaaa', host: 'lab', video: labVideo(2), state: 'running', problem: null, started_at: '2026-10-29T09:00:00Z', choices, done: 4, total: 9 },
-    { run: '20261029-080000-bbbbbb', host: 'lab', video: labVideo(3), state: 'failed', problem: 'The run failed on lab', started_at: '2026-10-29T08:00:00Z', choices: { ...choices, only: ['faces'] } },
+    { run: '20261029-080000-bbbbbb', host: 'lab', video: labVideo(3), state: 'failed', problem: 'The run failed on lab', started_at: '2026-10-29T08:00:00Z', choices: labCaptions ? choices : { ...choices, only: ['faces'] } },
   ] : [];
   let following: string | null = null;
   const importedListeners = new Set<(m: { run: string; bundle: BundleSummary }) => void>();
@@ -323,12 +323,17 @@ export function fakePipeline(stepMs = 400, { fails = false, rejectRun = false, s
     },
     async runSteps(run) {   // the run that failed on the lab server: its face tracks ran out of memory there
       const e = (node: string, kind: string, message = ''): PipelineMessage => ({ v: 1, type: 'event', run, node, kind, message, at: null });
+      if (labCaptions) {   // or, a whole run recorded before what it was turned on to send was kept: its captions failed
+        failedAt = 'captions'; ranOnly = null;
+        return [{ v: 1, type: 'run.created', run, store: '' }, ...['decode', 'asr', 'faces'].map((n) => e(n, 'task.succeeded')),
+          e('captions', 'task.failed', "Haiku's reply reached max_tokens: its JSON is cut off"), { v: 1, type: 'run.finished', run, status: 'failed' }];
+      }
       failedAt = 'faces'; ranOnly = ['decode', 'faces'];
       return [{ v: 1, type: 'run.created', run, store: '' }, e('decode', 'task.succeeded'),
         e('faces', 'task.failed', 'CUDA out of memory'), { v: 1, type: 'run.finished', run, status: 'failed' }];
     },
-    async continueRun(run, _video, on) {
-      runs.push({ allow: null, places: null, maxCostUsd: null, continues: run });
+    async continueRun(run, _video, allowUploads, on) {
+      runs.push({ allow: allowUploads, places: null, maxCostUsd: null, continues: run });
       return carryOn(on, run, null);
     },
     async remoteContinuePlan(run, host, cap) {

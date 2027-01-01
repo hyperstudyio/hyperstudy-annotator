@@ -224,8 +224,9 @@ export interface PipelineApi {
   /** How a run ended, as the messages of a run followed to its end: to show one this page did not follow. */
   runSteps(run: string): Promise<PipelineMessage[]>;
   /** Carry on, on this machine, a run that failed or was canceled: its finished steps keep their results, wherever they
-   *  ran, and the rest run here. `on` receives its messages as `run`'s, until `imported` or `error`. */
-  continueRun(run: string, video: string, on: (m: PipelineMessage) => void): Promise<() => void>;
+   *  ran, and the rest run here. `allowUploads`: the steps left that send data off this machine were turned on to
+   *  send it. `on` receives its messages as `run`'s, until `imported` or `error`. */
+  continueRun(run: string, video: string, allowUploads: boolean, on: (m: PipelineMessage) => void): Promise<() => void>;
   /** What carrying a run on at a lab server, or on a new pod, would send it, and why it would not start. */
   remoteContinuePlan(run: string, host: string, maxCostUsd: number | null): Promise<RemotePlan>;
   /** Carry a run on there: a new run, given the finished steps, followed as `remoteRun`'s. `choices`: what the run
@@ -257,7 +258,9 @@ export interface RemotePlan { host: string; ok: boolean; problems: string[]; upl
  *  finished there and could not be imported yet), being imported, or failed (`problem`).
  *  `followed`: the run this page shows. `choices`: what Extract started it with, to show it again. */
 export interface RemoteRun { run: string; host: string; video: string; state: 'running' | 'importing' | 'failed'; problem: string | null; started_at: string;
-  choices: { graph: string; only: string[]; settings: Settings; max_cost_usd: number | null };
+  choices: { graph: string; only: string[]; settings: Settings; max_cost_usd: number | null;
+    /** what each step was turned on to send when the run was started (runs recorded before this was kept have none) */
+    uploads?: Consent['uploads'] | null };
   done?: number; total?: number; unreachable?: string; followed?: boolean }
 
 /** The pipeline's `status` of a run: how it ended, and each step. */
@@ -678,9 +681,9 @@ export async function tauriPipeline(): Promise<PipelineApi> {
       return unlisten;
     },
     runSteps: async (run) => endedAs(await invoke<RunStatus>('pipeline_run_steps', { run })),
-    async continueRun(run, video, on) {
+    async continueRun(run, video, allowUploads, on) {
       const unlisten = await listen<PipelineMessage>('pipeline', (e) => on(e.payload));
-      try { await invoke('pipeline_continue', { run, video }); }
+      try { await invoke('pipeline_continue', { run, video, allowUploads }); }
       catch (e) { unlisten(); throw e; }
       return unlisten;
     },

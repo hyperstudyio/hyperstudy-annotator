@@ -273,7 +273,7 @@ pub fn stop_for_quit(p: Option<&Pipeline>, named: Option<&str>, control: &RunCon
 /// screen showed for the features they turned on).
 pub type Uploads = std::collections::BTreeMap<String, Agreed>;
 
-#[derive(Debug, Default, Clone, serde::Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Agreed {
     pub kinds: Vec<String>,
     /// where it sends them: the hosted API (the plan's `service`) or the other machine it runs on (`upload_to`), or none

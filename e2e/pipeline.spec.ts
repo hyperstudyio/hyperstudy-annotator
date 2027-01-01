@@ -1545,7 +1545,7 @@ test('a run that failed is continued where it was: the steps that finished are k
   await expect(dialog.getByRole('heading', { name: /^Running, 3 of 4 steps done$/ })).toBeVisible();   // none of them again
   await expect(dialog.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
   await expect(dialog.getByText('Imported into the library.')).toBeVisible({ timeout: 15_000 });
-  expect((await runs(page)).at(-1)).toMatchObject({ continues: 'demo-run' });
+  expect((await runs(page)).at(-1)).toMatchObject({ continues: 'demo-run', allow: true });   // captions, turned on for this run
 });
 
 test('a run that failed on its pod is continued on a new pod, or on this Mac: Run on is open again to choose', async ({ page }) => {
@@ -1581,4 +1581,19 @@ test('a run that failed on a lab server is shown as it ended, and continued from
   await expect(dialog.getByRole('heading', { name: /^Running on lab, 1 of 2 steps done$/ })).toBeVisible();
   await expect(dialog.getByText('Imported into the library.')).toBeVisible({ timeout: 15_000 });
   expect((await runs(page)).at(-1)).toMatchObject({ continues: '20261029-080000-bbbbbb', host: 'lab' });
+});
+
+test('a step left to run sends only what it was turned on to send: a run with no record of that asks before it continues', async ({ page }) => {
+  await page.goto('/?pipeline-demo=lab-runs-captions');
+  const dialog = page.getByRole('region', { name: 'Extract' });
+  await dialog.getByRole('region', { name: 'Runs on other machines' }).getByRole('listitem', { name: 'ooo_clip3.mp4' }).getByRole('button', { name: 'Show' }).click();
+  await expect(dialog.getByRole('listitem', { name: 'captions' })).toContainText('reached max_tokens');
+  await runOn(dialog, 'This Mac').check();
+  const go = dialog.getByRole('button', { name: 'Continue on this Mac' });
+  await expect(go).toBeDisabled();
+  await expect(dialog.getByText(/^Shot captions sends frames, faces and transcript to the Anthropic API:/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'allow it for this run' }).click();
+  await go.click();
+  await expect(dialog.getByText('Imported into the library.')).toBeVisible({ timeout: 15_000 });
+  expect((await runs(page)).at(-1)).toMatchObject({ continues: '20261029-080000-bbbbbb', allow: true });
 });
