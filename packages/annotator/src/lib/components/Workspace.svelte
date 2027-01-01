@@ -5,6 +5,7 @@
   // ⌘←/→ the clip's end moves that way (⇧ 1 s, ⌥ the inner end: shrink) · L loop
   // on/off · ←/→ previous/next segment in the selected row · Shift+←/→ one second · , . shots · j k review queue ·
   // [ ] annotate · 1-9 o m u x speaker · Esc stop and deselect · Cmd+Z undo · \ the panel.
+  // A view-only bundle (BundleSource.readOnly) keeps the keys that play and move, and none that edit.
   import type { Snippet } from 'svelte';
   import { provideSession } from '../model/context';
   import type { Session } from '../model/session.svelte';
@@ -31,6 +32,8 @@
     openExternal?: OpenExternal;
   } = $props();
   // svelte-ignore state_referenced_locally
+  s.readOnly = !!source.readOnly;   // before anything is drawn: a view-only bundle never shows an edit to take back
+  // svelte-ignore state_referenced_locally
   provideSession(s, source, openExternal);
   const pb = $derived(s.playback);
   const TIMELINE_MIN_H = 120, VIDEO_MIN_H = 220;
@@ -53,7 +56,7 @@
     }
     if (document.activeElement?.tagName === 'BUTTON' && e.key === ' ') (document.activeElement as HTMLElement).blur();
     const k = e.key, sel = s.selection, utt = sel?.kind === 'utt' ? s.bundle.utt.get(sel.id) ?? null : null;
-    if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'z') { e.preventDefault(); s.undo(); return; }
+    if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'z') { if (!s.readOnly) { e.preventDefault(); s.undo(); } return; }
     // ⌘←/→: an end of the clip moves that way, 0.1 s a press (⇧: 1 s): the outer end, so it grows; ⌥: the inner end,
     // so it shrinks
     if ((e.metaKey || e.ctrlKey) && (k === 'ArrowLeft' || k === 'ArrowRight')) {
@@ -76,8 +79,9 @@
       const cur = s.bundle.shotAt(pb.time), next = cur ? s.bundle.shots[cur.index + (k === ',' ? -1 : 1)] : null;
       if (next) pb.seek(next.start + 0.01);
     }
-    else if (k === 'j' || k === 'k') { s.tab = 'review'; s.nextInQueue(k === 'j' ? 1 : -1); }
     else if (k === 'Escape') { if (pb.clip) pb.stop(); s.selection = null; s.marking = null; s.noteMenu = null; }
+    else if (s.readOnly) return;   // the keys below edit: review, annotate, an annotation's value, who speaks
+    else if (k === 'j' || k === 'k') { s.tab = 'review'; s.nextInQueue(k === 'j' ? 1 : -1); }
     // Enter on a focused control is that control's (a button, a menu's trigger)
     else if (sel?.kind === 'note' && k === 'Enter' && !document.activeElement?.closest?.('button, a, select, [role=button]')) { e.preventDefault(); s.noteMenu = sel.id; }
     // not from another menu's control (a category's × in a type's menu): ⌫ there is that control's
@@ -106,7 +110,7 @@
     <Header {onback} {title} />
     <div class="workspace" style="--drawer-w:{drawerW}">
       <section class="stage">
-        <VideoStage src={source.videoUrl} />
+        <VideoStage src={source.videoUrl} stream={source.videoStream} />
         <Transport />
       </section>
       <Drawer onresize={(dx, w0) => s.view.setDrawerW(w0 + dx)} onresizeend={() => s.view.save()} onresetwidth={() => { s.view.setDrawerW(null); s.view.save(); }} />

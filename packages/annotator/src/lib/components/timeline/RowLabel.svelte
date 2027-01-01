@@ -24,8 +24,9 @@
     if (L.kind === 'person') s.select('person', L.person, { seek: false });
     else if (L.kind === 'object') s.select('objid', L.identity, { seek: false });
   }
-  const title = $derived(L.kind === 'person' ? (s.special(L.person) ? 'Click to inspect' : 'Click to inspect · double-click to rename')
-    : L.kind === 'voice' ? 'Off-screen voice · double-click to rename' : L.kind === 'object' ? 'Click to inspect · double-click to rename'
+  const rename = $derived(s.readOnly ? '' : ' · double-click to rename');
+  const title = $derived(L.kind === 'person' ? (s.special(L.person) ? 'Click to inspect' : `Click to inspect${rename}`)
+    : L.kind === 'voice' ? `Off-screen voice${rename}` : L.kind === 'object' ? `Click to inspect${rename}`
     : 'title' in L ? L.title : undefined);
 </script>
 
@@ -54,6 +55,8 @@
     <Name text={s.objName(L.identity)} id={L.identity} area="timeline" grow onrename={(name) => s.commit({ op: 'object.rename', identity: L.identity, name })} />
   {:else if L.kind === 'type'}
     {@const type = s.typeOf(L.type)}
+    {#if s.readOnly}<span class="dot"></span><span class="text">{L.text}</span>
+    {:else}
     <span class="dot" class:current={s.currentType()?.id === L.type} title={s.currentType()?.id === L.type ? 'A and [ ] annotate with this type' : undefined}></span>
     {#if type}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -64,6 +67,7 @@
           {#snippet children(close)}<TypeForm {type} {close} />{/snippet}
         </Popover>
       </span>
+    {/if}
     {/if}
   {:else if L.kind === 'affect'}
     <span class="text fixed">{L.model}</span>

@@ -18,7 +18,8 @@
   let panel = $state<HTMLDivElement>();
   let aside = $state<HTMLElement>();
   let resizing = $state(false);
-  const TABS: [Tab, string][] = [['inspect', 'Inspect'], ['review', 'Review'], ['people', 'People']];
+  // Review is where the machine's uncertain calls are settled: an editing tab, so a view-only bundle has none
+  const TABS = $derived<[Tab, string][]>(s.readOnly ? [['inspect', 'Inspect'], ['people', 'People']] : [['inspect', 'Inspect'], ['review', 'Review'], ['people', 'People']]);
 
   function startResize(e: PointerEvent) {
     e.preventDefault();
@@ -53,12 +54,15 @@
   </nav>
   {#if !closed}
     <div class="drawer-panel" bind:this={panel}>
-      {#if s.tab === 'review'}<ReviewTab />
+      {#if s.tab === 'review' && !s.readOnly}<ReviewTab />
       {:else if s.tab === 'people'}<PeopleTab />
       {:else}<Inspector />{/if}
     </div>
     {#if s.help}<div class="help">
-      {#if s.selection?.kind === 'utt'}
+      {#if s.readOnly}
+        <kbd>space</kbd> play <kbd>⇧space</kbd> clip <kbd>l</kbd> loop <kbd>←</kbd><kbd>→</kbd> segment <kbd>⇧←→</kbd> 1 s <kbd>,</kbd><kbd>.</kbd> shot
+        <kbd>{CMD}←→</kbd> grow clip <kbd>{ALT}{CMD}←→</kbd> shrink <kbd>⇧click</kbd> extend <kbd>{CMD}drag</kbd> move clip <kbd>\</kbd> panel
+      {:else if s.selection?.kind === 'utt'}
         <kbd>1</kbd>–<kbd>9</kbd> face <kbd>o</kbd> voice <kbd>m</kbd> several <kbd>u</kbd> unsure <kbd>x</kbd> not speech <kbd>j</kbd>/<kbd>k</kbd> next/prev
       {:else if kind === 'binary' || kind === 'category'}
         {#if kind === 'binary'}<kbd>y</kbd> yes <kbd>n</kbd> no{:else}<kbd>1</kbd>–<kbd>9</kbd> value{/if} <kbd>↵</kbd> menu <kbd>⌫</kbd> delete <kbd>a</kbd> annotate <kbd>space</kbd> play <kbd>←</kbd><kbd>→</kbd> segment
@@ -67,7 +71,7 @@
         <kbd>{CMD}←→</kbd> grow clip <kbd>{ALT}{CMD}←→</kbd> shrink <kbd>⇧click</kbd> extend <kbd>{CMD}drag</kbd> move clip
         <kbd>a</kbd> annotate selection <kbd>[</kbd><kbd>]</kbd> mark a span <kbd>j</kbd> review <kbd>\</kbd> panel
       {/if}
-      <kbd>{CMD}Z</kbd> undo <kbd>?</kbd> hide these
+      {#if !s.readOnly}<kbd>{CMD}Z</kbd> undo {/if}<kbd>?</kbd> hide these
     </div>{/if}
   {/if}
 </aside>

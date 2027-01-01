@@ -64,11 +64,16 @@ export function stampAfter(prev: string | undefined, now = new Date()): string {
   return new Date(!Number.isNaN(p) && p >= now.getTime() ? p + 1 : now.getTime()).toISOString();
 }
 
+const VIEW_ONLY = 'These annotations are view-only';
+
 export class Session {
   readonly bundle: Bundle;
   readonly store: CorrectionStore;
   readonly view: View;
   readonly playback = new Playback();
+  /** Shown, not edited (BundleSource.readOnly): nothing is written to the store, and the views offer no edits. Set
+   *  by the workspace, from the source, before anything is drawn. */
+  readOnly = false;
 
   /** The log as stored: every op appended, undone ones and the reverts that undid them included. */
   log = $state.raw<Op[]>([]);
@@ -145,6 +150,7 @@ export class Session {
 
   /** Commit ops together: one batch, which one undo takes back. */
   async commit(...ops: Op[]) {
+    if (this.readOnly) { this.toast(VIEW_ONLY); return; }   // the views offer no edits; this is what holds if one does
     const stamped = newBatch(ops, stampAfter(this.log.at(-1)?.at), this.bundle.key);
     const before = this.log.length;
     const count = await this.store.append(stamped);
@@ -154,6 +160,7 @@ export class Session {
 
   /** Take back the newest edit still in effect, by appending a revert of its batch (the log never shrinks). */
   async undo() {
+    if (this.readOnly) return;
     this.log = await this.store.load();
     const batch = lastUndoable(this.log);
     if (!batch) return;
@@ -189,6 +196,7 @@ export class Session {
   }
 
   async replaceCorrections(ops: Op[]) {
+    if (this.readOnly) { this.toast(VIEW_ONLY); return; }
     await this.store.replace(ops);
     this.log = await this.store.load();
     this.selection = null;
@@ -293,6 +301,7 @@ export class Session {
   /** Correct one word of an utterance (on the timeline): its whole text is the edit, as Inspect's is. Several words
    *  split it, none deletes it. False when nothing changed. */
   async editWord(u: Utterance, index: number, text: string): Promise<boolean> {
+    if (this.readOnly) return false;
     const next = replaceWord(this.uttText(u), index, text);
     if (next === this.uttText(u)) return false;
     await this.commit({ op: 'utterance.text', utt: u.id, text: next });
@@ -506,6 +515,7 @@ export class Session {
   }
 
   async setSpeaker(u: Utterance, speaker: Speaker | null) {
+    if (this.readOnly) return;   // it also moves on to the next uncertain utterance
     await this.commit({ op: 'utterance.speaker', utt: u.id, speaker });
     // on to the next uncertain one only while working down Review's list, where the setting is: in Inspect, the
     // utterance just corrected stays in view
@@ -531,7 +541,7 @@ export class Session {
   }
   async addNote(typeId: string, start: number, end: number) {
     const type = this.typeOf(typeId);
-    if (!type) return;
+    if (!type || this.readOnly) return;
     const note: Note = { id: `note:${crypto.randomUUID()}`, type: typeId, start, end, value: null, person: type.target === 'person' ? this.defaultPerson() : null };
     this.marking = null;
     this.activeType = typeId;
@@ -553,7 +563,7 @@ export class Session {
    *  second delete op would be what one undo takes back, leaving it deleted. It leaves the selection and its menu at
    *  once, so nothing offers to delete it again meanwhile. */
   async deleteNote(id: string) {
-    if (this.#deleting.has(id) || !this.S.notes.has(id)) return;
+    if (this.readOnly || this.#deleting.has(id) || !this.S.notes.has(id)) return;
     this.#deleting.add(id);
     if (this.selection?.kind === 'note' && this.selection.id === id) this.selection = null;
     if (this.noteMenu === id) this.noteMenu = null;
@@ -569,6 +579,7 @@ export class Session {
     this.view.setGroupShown('annotations', true);
   }
   async addType(type: AnnotationType) {
+    if (this.readOnly) return;
     this.activeType = type.id;
     this.#showAnnotations();
     await this.commit({ op: 'annotation.type', type });
@@ -577,7 +588,7 @@ export class Session {
    *  type when analysed together. Those this video has already are skipped. One commit, so one undo. */
   async copyTypes(types: AnnotationType[]): Promise<number> {
     const have = new Set(this.S.types.map((t) => t.id)), add = types.filter((t) => !have.has(t.id));
-    if (!add.length) return 0;
+    if (!add.length || this.readOnly) return 0;
     this.activeType ??= add[0].id;
     this.#showAnnotations();
     await this.commit(...add.map((type): Op => ({ op: 'annotation.type', type })));
@@ -588,7 +599,7 @@ export class Session {
     const type = this.currentType(), sel = this.selection;
     const span = sel && sel.kind !== 'person' && sel.kind !== 'note' && sel.kind !== 'objid' ? this.spanOf(sel) : null;
     const at = span ?? this.bundle.shotAt(this.playback.time);
-    if (!type || !at) return false;
+    if (!type || !at || this.readOnly) return false;
     await this.addNote(type.id, at.start, at.end);
     return true;
   }

@@ -90,7 +90,11 @@
       ((window as unknown as { __pipelineRuns: unknown[] }).__pipelineRuns = []),
       // each remote server added, with its overrides of ~/.ssh/config, for the browser tests
       ((window as unknown as { __pipelineServers: unknown[] }).__pipelineServers = []))));
-    if (bundle) httpSource(bundle, q.get('video'), q.get('previous')).then((s) => (source = s)).catch((e) => (error = String(e)));
+    // &view-only: shown, not edited (BundleSource.readOnly); &stream-query=<query>: the video is a stream whose
+    // requests carry that query (BundleSource.videoStream). Both are for trying the package's options in a browser.
+    if (bundle) httpSource(bundle, q.get('video'), q.get('previous'))
+      .then((s) => (source = { ...s, readOnly: q.has('view-only'), videoStream: q.has('stream-query') ? { query: q.get('stream-query')! } : undefined }))
+      .catch((e) => (error = String(e)));
   }
 
   // The web view's own right-click menu offers Reload, which would drop a run going on Extract and the open bundle's

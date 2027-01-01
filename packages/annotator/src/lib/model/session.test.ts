@@ -5,6 +5,7 @@ import { NOT_PERSON, RunUnknownError, UNKNOWN, upgrade, type Op } from './correc
 import { MemoryStorage, SHA, face, makeBundle } from './fixture.test-helpers';
 import { Session, coVisible, stampAfter } from './session.svelte';
 import { View } from './view.svelte';
+import { buildGroups } from '../timeline/rows';
 import { LocalCorrectionStore, localTypesElsewhere } from '../webSource';
 import type { AnnotationType } from './corrections';
 
@@ -525,5 +526,65 @@ describe('words on the timeline', () => {
   test('an utterance without word times has none to show', () => {
     const { s } = session();
     expect(s.wordsOf(s.bundle.utterances[0])).toEqual([]);
+  });
+});
+
+describe('a view-only session (BundleSource.readOnly)', () => {
+  const type: AnnotationType = { id: 'type:mood', name: 'Mood', kind: 'text', target: 'scene', options: [] };
+  /** A session on a log that has a type and one annotation, then made view-only, with a store that counts writes. */
+  async function viewOnly() {
+    const { s, storage } = session();
+    await s.addType(type);
+    await s.addNote(type.id, 1, 2);
+    const note = [...s.S.notes.keys()][0];
+    const writes: string[] = [];
+    for (const how of ['append', 'replace'] as const) {
+      const real = s.store[how].bind(s.store);
+      s.store[how] = async (ops: Op[]) => { writes.push(how); return real(ops); };
+    }
+    s.readOnly = true;
+    return { s, storage, note, writes, stored: JSON.stringify(await s.store.load()) };
+  }
+
+  test('writes nothing to the store, whichever edit is asked for', async () => {
+    const { s, note, writes, stored } = await viewOnly();
+    const u = s.bundle.utterances[0];
+    await s.commit({ op: 'person.rename', person: 'person:Person A', name: 'Someone' });
+    await s.addType({ ...type, id: 'type:other', name: 'Other' });
+    expect(await s.copyTypes([{ ...type, id: 'type:copied' }])).toBe(0);
+    await s.addNote(type.id, 3, 4);
+    expect(await s.annotateHere()).toBe(false);
+    await s.deleteNote(note);
+    await s.setSpeaker(u, { kind: 'unsure' });
+    expect(await s.editWord(u, 0, 'changed')).toBe(false);
+    await s.undo();
+    await s.replaceCorrections([]);
+    expect(writes).toEqual([]);
+    expect(JSON.stringify(await s.store.load())).toBe(stored);
+    expect(s.nameOf('person:Person A')).not.toBe('Someone');
+    expect(s.S.types.map((t) => t.id)).toEqual([type.id]);
+    expect([...s.S.notes.keys()]).toEqual([note]);
+  });
+
+  test('keeps what is selected when a delete is asked for, and says why nothing changed', async () => {
+    const { s, note } = await viewOnly();
+    s.select('note', note, { seek: false });
+    await s.deleteNote(note);
+    expect(s.selection).toEqual({ kind: 'note', id: note });
+    await s.commit({ op: 'annotation.delete', id: note });
+    expect(s.message?.text).toMatch(/view-only/);
+  });
+
+  test('its timeline rows offer nothing to drag, drop on or add to', async () => {
+    const { s } = await viewOnly();
+    const groups = buildGroups(s), rows = groups.flatMap((g) => g.rows), bars = rows.flatMap((r) => r.bars);
+    expect(bars.length).toBeGreaterThan(0);
+    expect(rows.filter((r) => r.create)).toEqual([]);
+    expect(bars.filter((b) => b.retime || b.drag || b.word)).toEqual([]);
+    expect(bars.some((b) => /drag|double-click/i.test(b.title ?? ''))).toBe(false);
+    s.readOnly = false;   // the same session, editable: the rows offer them again
+    const editable = buildGroups(s).flatMap((g) => g.rows);
+    expect(editable.some((r) => r.create)).toBe(true);
+    expect(editable.flatMap((r) => r.bars).some((b) => b.retime)).toBe(true);
   });
 });

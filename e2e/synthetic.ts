@@ -43,14 +43,15 @@ const manifest = (layers: Record<string, unknown>) => ({
   layers: Object.fromEntries(Object.keys(layers).map((n) => [n, { file: `layers/${n}.json`, sha256: '0'.repeat(64), bytes: 1, licence_mode: 'commercial-ok', stage: 't' }])),
 });
 
-/** The viewer on the synthetic bundle, its timeline drawn; with `speech`, a transcript and its speakers too. */
-export async function openSynthetic(page: Page, { speech = false } = {}) {
+/** The viewer on the synthetic bundle, its timeline drawn; with `speech`, a transcript and its speakers too; `query`:
+ *  more of the page's address (`&view-only`). */
+export async function openSynthetic(page: Page, { speech = false, query = '' } = {}) {
   const layers = speech ? { ...LAYERS, ...SPEECH } : LAYERS;
   await page.route('**/synthetic/bundle/**', (route) => {
     const path = new URL(route.request().url()).pathname.replace(/^.*\/synthetic\/bundle\//, '');
     const body = path === 'manifest.json' ? manifest(layers) : layers[path.replace(/^layers\/|\.json$/g, '')];
     return body ? route.fulfill({ json: body }) : route.fulfill({ status: 404 });
   });
-  await page.goto('/?bundle=/synthetic/bundle');
+  await page.goto(`/?bundle=/synthetic/bundle${query}`);
   await page.locator('.tl-content').waitFor();
 }
