@@ -647,6 +647,9 @@ fn continue_and_import(app: &AppHandle, p: &Pipeline, run: &str, video: &str, up
     state.control.before_start()?;   // canceled while that ran: nothing starts
     // as a run started here: with steps left on other machines, the Mac does not idle to sleep until the run ends
     let mut awake = pipeline::AwakeForRun::new(pipeline::remote_places(&left));
+    // (no --allow-downloads: `continue` takes none. In the pipeline that flag gates only the plan `run` makes before
+    // it starts; nothing at run time reads it, and a continued run's steps fetch the weights they lack as its first
+    // steps did)
     let args: &[&str] = if uploads.is_empty() { &["continue", run] } else { &["continue", run, "--allow-uploads"] };
     let outcome = p.run_to_end_with(args, |pid| {
         if state.control.spawned(pid) {
@@ -958,6 +961,13 @@ fn follow(app: &AppHandle, state: &AppState, o: &Value, said: &mut Vec<String>) 
     let _ = app.emit("pipeline", o);
 }
 
+/// What a run refused there is recorded as: `failed`, listed with why. But a run that was to carry another on and
+/// never started there is put away: there is nothing of it to show or continue, and listed it would stand in the list
+/// for the run it was to carry on (remote_runs::open), which is the one to continue (the page says why it was refused).
+fn refused_state(started_there: bool, carries_a_run_on: bool) -> &'static str {
+    if carries_a_run_on && !started_there { "dismissed" } else { "failed" }
+}
+
 /// How following a run there ended: fetched and imported once it succeeded (finish_remote); refused there, or its
 /// coordinator gone, recorded failed with why; its follower here stopped (a cancel before it started there, the app
 /// quitting, a crash) canceled if the cancel recorded it so, else left running for the next look there to find.
@@ -980,7 +990,9 @@ fn ended(state: &AppState, p: &Pipeline, run: &str, host: &str, video: &str, fol
                     return Ok(None);
                 }
             }
-            crate::remote_runs::set_state(&state.db.lock().unwrap(), run, "failed", Some(&why))?;
+            let carries = crate::remote_runs::continues(&state.db.lock().unwrap(), run)?.is_some();
+            let now = refused_state(state.remote_started.load(std::sync::atomic::Ordering::SeqCst), carries);
+            crate::remote_runs::set_state(&state.db.lock().unwrap(), run, now, Some(&why))?;
             Ok(None)
         }
         Err(e) => match crate::remote_runs::get(&state.db.lock().unwrap(), run)? {
@@ -1299,6 +1311,22 @@ pub fn stop_on_exit(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_that_was_to_carry_one_on_and_never_started_is_put_away_not_listed_as_failed() {
+        // review of #75: listed as failed, it hid the run it was to carry on, with nothing of its own to show
+        assert_eq!(refused_state(false, true), "dismissed");
+        assert_eq!(refused_state(true, true), "failed");     // it started there: a run of its own, to continue
+        assert_eq!(refused_state(false, false), "failed");   // a new run refused: listed with why, as before
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        let (first, next) = ("20261029-120000-aaaaaa", "20261029-130000-bbbbbb");
+        crate::remote_runs::record(&conn, first, "lab", "/v/a.mp4", &serde_json::json!({})).unwrap();
+        crate::remote_runs::set_state(&conn, first, "failed", None).unwrap();
+        crate::remote_runs::record(&conn, next, "lab", "/v/a.mp4", &serde_json::json!({"continues": first})).unwrap();
+        crate::remote_runs::set_state(&conn, next, refused_state(false, true), Some("lab would not start it")).unwrap();
+        assert_eq!(crate::remote_runs::open(&conn).unwrap().into_iter().map(|r| r.run).collect::<Vec<_>>(), [first]);
+    }
 
     #[test]
     fn a_run_imported_finishes_every_run_it_carried_on_and_a_pod_not_yet_deleted_stays_listed() {
