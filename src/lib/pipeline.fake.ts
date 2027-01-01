@@ -333,6 +333,13 @@ export function fakePipeline(stepMs = 400, { fails = false, labCaptions = false,
         e('faces', 'task.failed', 'CUDA out of memory'), { v: 1, type: 'run.finished', run, status: 'failed' }];
     },
     async continueRun(run, _video, allow, on) {
+      // tests: the app refuses it on the thread it starts (its consent check, a lab server's fetch), so why arrives
+      // as an `error` after this call has returned
+      const refused = (globalThis as { __refuseContinue?: string }).__refuseContinue;
+      if (refused) {
+        setTimeout(() => on({ v: 1, type: 'error', problems: [refused] }), stepMs / 4);
+        return () => {};
+      }
       runs.push({ allow, places: null, maxCostUsd: null, continues: run });
       return carryOn(on, run, null);
     },

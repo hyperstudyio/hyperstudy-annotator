@@ -281,6 +281,9 @@ export interface RunView {
   run: string | null; nodes: Record<string, NodeState>; status: string | null; imported: BundleSummary | null; problems: string[];
   /** the run's pod, once deleted (or not: `may_still_run` says why nothing may end it), with what it cost */
   pod: { deleted: boolean; cost_usd: number; may_still_run: string | null } | null;
+  /** a pod was made for the run and is not yet said to be deleted: the run is brought to this Mac before it is
+   *  (its fetch, or the cancel that deletes the pod), so until then there is nothing here to continue */
+  podUp: boolean;
 }
 
 const STATES: Record<string, NodeStateName> = {
@@ -293,14 +296,14 @@ const KEEP = new Set<NodeStateName>(['running', 'retrying', 'succeeded', 'failed
 
 /** A run's messages folded into what the dialog shows. */
 export function foldRun(nodes: string[], msgs: PipelineMessage[]): RunView {
-  const v: RunView = { run: null, nodes: Object.fromEntries(nodes.map((n) => [n, { state: 'waiting', message: '' }])), status: null, imported: null, problems: [], pod: null };
+  const v: RunView = { run: null, nodes: Object.fromEntries(nodes.map((n) => [n, { state: 'waiting', message: '' }])), status: null, imported: null, problems: [], pod: null, podUp: false };
   for (const m of msgs) {
     switch (m.type) {
       case 'run.created': v.run = m.run; break;
       // the run carried on (Continue): here as the same run, or elsewhere as a new one given its finished steps. How it
       // ended is past, and every step that did not finish waits again
       case 'continued':
-        v.run = null; v.status = null; v.problems = []; v.pod = null;
+        v.run = null; v.status = null; v.problems = []; v.pod = null; v.podUp = false;
         for (const n of Object.values(v.nodes)) if (n.state !== 'succeeded' && n.state !== 'cached') { n.state = 'waiting'; n.message = ''; }
         break;
       case 'event': {
@@ -310,7 +313,8 @@ export function foldRun(nodes: string[], msgs: PipelineMessage[]): RunView {
       }
       case 'run.finished': v.status = m.status; break;
       case 'imported': v.imported = m.bundle; break;
-      case 'pod_deleted': v.pod = { deleted: m.deleted, cost_usd: m.cost_usd, may_still_run: m.may_still_run }; break;
+      case 'pod': v.podUp = true; break;
+      case 'pod_deleted': v.pod = { deleted: m.deleted, cost_usd: m.cost_usd, may_still_run: m.may_still_run }; v.podUp = false; break;
       case 'error': v.problems.push(...m.problems); break;
       case 'plan': if (!m.ok) v.problems.push('the pipeline cannot run this graph here (see the plan)'); break;
     }

@@ -389,7 +389,9 @@
   // Continue: a run that failed or was canceled is finished, its finished steps kept. Where it ran unless another
   // machine is chosen (Run on, which is open again): on this Mac it is the same run; elsewhere a new one, given them
   let finishOn = $state<string | null | undefined>(undefined);   // undefined: where it ran
-  const canContinue = $derived(started && done && !view.imported && !!view.run && (view.status === 'failed' || view.status === 'canceled'));
+  // (not while the run's pod is still to be deleted: the run is brought to this Mac on the way to that, and until
+  // then nothing of it is here to continue, or to plan a continue from)
+  const canContinue = $derived(started && done && !view.imported && !!view.run && !view.podUp && (view.status === 'failed' || view.status === 'canceled'));
   const target = $derived(finishOn === undefined ? runOn : finishOn);
   const shownOn = $derived(canContinue ? target : runOn);
   const pickRunOn = (host: string | null) => { if (canContinue) finishOn = host; else chooseRunOn(host); };
@@ -397,6 +399,7 @@
   // what the other machine would hold, and why the run could not go on there
   let contPlan = $state<RemotePlan | null>(null);
   let contError = $state<string | null>(null);
+  let refused = $state<string | null>(null);   // why the last Continue did not start: the run is as it ended
   const newestCont = latestOnly();
   $effect(() => {
     const run = view.run, host = target, can = canContinue;
@@ -412,7 +415,19 @@
   const agree = () => { ticked = { ...ticked, ...Object.fromEntries(toAgree.map((n) => [n.id, tick(n)])) }; };
   const carryOn = () => step('Continuing…', async () => {
     const from = view.run!, host = target, were = { msgs, arrived, runOn, carried };
-    const on = (m: PipelineMessage) => { arrived = [...arrived, Date.now()]; msgs = [...msgs, m]; };
+    refused = null;
+    // refused before anything started (the consent check, a lab server's fetch, a pod's reservation: said after this
+    // call returned, by the thread it started): the run is as it ended, to try again, and why is said
+    let begun = false;
+    const on = (m: PipelineMessage) => {
+      if (m.type === 'run.created' || m.type === 'remote_started') begun = true;
+      if (m.type === 'error' && !begun) {
+        ({ msgs, arrived, runOn, carried } = were); finishOn = host; now = Date.now();
+        refused = m.problems.map((b) => b[0].toUpperCase() + b.slice(1).replace(/\.$/, '')).join('. ') + '.';
+        return;
+      }
+      arrived = [...arrived, Date.now()]; msgs = [...msgs, m];
+    };
     const allow = consentFor(left!, ticked);
     const choices = { graph: graph!, only: pick.only ?? [], settings: settingsFor(withDefaults(fromDefaults, settings), pick.chosen), max_cost_usd: null, uploads: allow.uploads };
     msgs = [...msgs, { v: 1, type: 'continued' }]; arrived = [...arrived, Date.now()]; now = Date.now();
@@ -429,7 +444,7 @@
   const showEnded = (r: RemoteRun) => step('Reading the run…', async () => {
     const steps = await api.runSteps(r.run);
     video = r.video; runOn = r.host; graph = r.choices.graph; settings = r.choices.settings ?? {};
-    wanted = r.choices.only?.length ? new Set(r.choices.only) : null; whole = !wanted; ticked = r.choices.uploads ?? {}; finishOn = undefined;
+    wanted = r.choices.only?.length ? new Set(r.choices.only) : null; whole = !wanted; ticked = r.choices.uploads ?? {}; finishOn = undefined; refused = null;
     started = true; reattached = false; msgs = steps; arrived = steps.map(() => Date.now()); now = Date.now();
     makePlan();
   });
@@ -759,6 +774,7 @@
       {#if canContinue && !planning && toAgree.length}{@const to = [...new Set(toAgree.map((n) => dest(n)).filter(Boolean))]}
         <p class="error">{list(titlesOf(toAgree.map((n) => n.id)))} {toAgree.length === 1 ? 'sends' : 'send'} {list([...new Set(toAgree.flatMap((n) => n.uploads ?? []))])}{to.length ? ` to ${list((to as string[]).map((t) => t.endsWith(' API') ? `the ${t}` : t))}` : ''}:
           <button class="link" onclick={agree}>allow it for this run</button>.</p>{/if}
+      {#if canContinue && refused}<p class="error">{refused}</p>{/if}
       {#if canContinue && target}
         {#if contError}<p class="error">{contError}</p>
         {:else if !contPlan}<p class="muted">Checking {machineTitle(target)}…</p>

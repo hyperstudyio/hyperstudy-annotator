@@ -1533,6 +1533,23 @@ test('a run on RunPod says what its pod reserves, needs its yes for your keys, a
   await expect(dialog.getByText('Imported into the library.')).toBeVisible();
 });
 
+test('a Continue the app refuses leaves the run as it ended, says why, and can be tried again', async ({ page }) => {
+  // review of #75: the refusal arrives after the page has set the run aside as continued, and Continue went with it
+  const dialog = await planned(page, '/?pipeline-demo=fails');
+  await dialog.getByRole('checkbox', { name: 'Run Shot captions' }).check();
+  await dialog.getByRole('button', { name: 'Start run' }).click();
+  await expect(dialog.getByRole('heading', { name: 'The run failed' })).toBeVisible({ timeout: 15_000 });
+  await page.evaluate(() => { (globalThis as { __refuseContinue?: string }).__refuseContinue = 'the run could not be fetched from the lab server'; });
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(dialog.getByText('The run could not be fetched from the lab server.')).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'The run failed' })).toBeVisible();
+  await expect(dialog.getByRole('listitem', { name: 'captions' })).toContainText('reached max_tokens');
+  await page.evaluate(() => { delete (globalThis as { __refuseContinue?: string }).__refuseContinue; });
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(dialog.getByText('The run could not be fetched from the lab server.')).toHaveCount(0);
+  await expect(dialog.getByText('Imported into the library.')).toBeVisible({ timeout: 15_000 });
+});
+
 test('a run that failed is continued where it was: the steps that finished are kept, and the rest run', async ({ page }) => {
   const dialog = await planned(page, '/?pipeline-demo=fails');
   await dialog.getByRole('checkbox', { name: 'Run Shot captions' }).check();
