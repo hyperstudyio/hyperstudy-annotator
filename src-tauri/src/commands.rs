@@ -571,7 +571,12 @@ fn bring_here(state: &AppState, p: &Pipeline, run: &str) -> Result<()> {
         Some(r) if r.host != pipeline::POD && pipeline::host_name_ok(&r.host) => {
             match p.one(&["remote", "fetch", &r.host, run], "fetched") {
                 Ok(_) => Ok(()),
-                Err(e) => if here().unwrap_or(false) { Ok(()) } else { Err(e) },
+                // not fetched: said, and with the run here it is the pipeline that decides (it refuses one that
+                // was started there since it was last fetched)
+                Err(e) => {
+                    eprintln!("run {run} could not be fetched from {} before it is continued: {e}", r.host);
+                    if here().unwrap_or(false) { Ok(()) } else { Err(e) }
+                }
             }
         }
         // a pod's run is carried on only once its pod is deleted (billed until then, against a reservation in the
@@ -826,7 +831,12 @@ pub fn pipeline_remote_continue(app: AppHandle, state: State<'_, AppState>, run:
     // runs on other machines) finishes that one with it, and meanwhile it is not listed as a run to continue
     let mut choices = choices;
     match choices.as_object_mut() {
-        Some(c) => { c.insert("continues".into(), pipeline::run_id(&run)?.into()); }
+        Some(c) => {
+            c.insert("continues".into(), pipeline::run_id(&run)?.into());
+            // the consent on record is what this start is held to (remote_gate, below), not what the page says was
+            // chosen: a later Continue of this run reads it as what was agreed
+            c.insert("uploads".into(), serde_json::to_value(uploads.clone().unwrap_or_default()).map_err(|e| Error::Bundle(e.to_string()))?);
+        }
         None => return Err(Error::Bundle("Extract did not say what the run was started with".into())),
     }
     begin_run(&state.setup, &state.running, || state.control.start())?;
@@ -1135,6 +1145,10 @@ pub async fn pipeline_remote_runs(app: AppHandle, state: State<'_, AppState>) ->
         let open = crate::remote_runs::open(&state.db.lock().unwrap())?;
         let mut out = Vec::new();
         for r in open {
+            // as it is now, not as it was when the list was read: an earlier row's import may have finished this one
+            // (a run it carried on), and what was read then would list it again as failed
+            let now = crate::remote_runs::get(&state.db.lock().unwrap(), &r.run)?;
+            let Some(r) = now.filter(|n| matches!(n.state.as_str(), "running" | "importing" | "failed")) else { continue };
             let followed = state.running.lock().unwrap().as_deref() == Some(r.run.as_str());
             let mut row = serde_json::to_value(&r).map_err(|e| Error::Bundle(e.to_string()))?;
             let seen = if r.state != "running" || followed { None }
